@@ -734,6 +734,34 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual({e['step'] for e in events if e['type']=='step' and e['state']=='skipped'},
                          {'dkb_data','dkb_translator','lift','compile','dkb_shaders','dkb_wide','dkb_prompts','dkb_fsr4','dkb_dlss','dkb_renhdrum','dkb_verify'})
 
+    def test_update_reuses_installed_romfs_without_rescanning_sources(self):
+        self.assertEqual(self.run_install()[0], 0)
+        self.options.exefs = self.options.romfs = None
+        self.calls.clear()
+        image = self.dest / 'romfs' / 'romfs.bin'
+        original_sha256 = b.sha256
+
+        def reject_full_image_hash(path):
+            if Path(path) == image:
+                raise AssertionError('ordinary update must not hash the full packed RomFS image')
+            return original_sha256(path)
+
+        with patch.object(b, 'inventory', side_effect=AssertionError('ordinary update must not inventory loose RomFS')), \
+                patch.object(b, 'sha256', side_effect=reject_full_image_hash):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertEqual(self.calls, [])
+
+    def test_explicitly_reselected_romfs_is_revalidated(self):
+        self.assertEqual(self.run_install()[0], 0)
+        (self.romfs / 'other.bin').write_bytes(b'updated source file')
+        with patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
+        self.assertEqual(b.sha256(self.dest / 'romfs' / 'romfs.bin'),
+                         b.sha256(self.loose_pack(self.romfs) / 'romfs.bin'))
+
     def test_wide_presets_install_both_variants_and_repair_without_rebuild(self):
         self.assertEqual(self.run_install()[0], 0)
         for name in b.WIDE_FOLDERS:

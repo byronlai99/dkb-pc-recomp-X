@@ -174,7 +174,7 @@ def check_romfs_count(layout, game, count, path, reporter):
     reporter.warning('warn.dkb_romfs_short' if count < least else 'warn.dkb_romfs_extra', **params)
 
 
-def pack_manifest(folder):
+def pack_manifest(folder, verify_image=True):
     try:
         m = json.loads((folder / 'index.json').read_text(encoding='utf-8'))
         if m.get('status') != 'pass' or not isinstance(m['files'], list) or not m['files']:
@@ -190,7 +190,7 @@ def pack_manifest(folder):
             paths.add(e['path'])
             previous = e['offset'] + e['size']
         image = folder / 'romfs.bin'
-        if image.stat().st_size != size or sha256(image) != m['romfs_sha256']:
+        if image.stat().st_size != size or (verify_image and sha256(image) != m['romfs_sha256']):
             raise ValueError('packed image checksum mismatch')
         return m
     except (OSError, KeyError, TypeError, ValueError) as e:
@@ -370,6 +370,7 @@ def preflight(layout, options, dest, temp, rep):
     if (nup_arg or nup_package) and (options.exefs or options.romfs):
         raise InstallError('dkb.nup_and_folders')
     recorded = old['sources'] if old else {}
+    data_record = old.get('steps', {}).get('dkb_data', {}) if old else {}
     use_recorded_source = not (nup_arg or options.exefs or options.romfs)
     if use_recorded_source and recorded.get('nup'):
         nup_arg = [Path(recorded['nup']), *map(Path, recorded.get('nup_extra', ()))]
@@ -386,11 +387,12 @@ def preflight(layout, options, dest, temp, rep):
         romfs_arg = options.romfs or (Path(recorded['romfs']) if recorded.get('romfs') else None)
         source_missing = use_recorded_source and not (
             exefs_arg and romfs_arg and exefs_arg.is_dir() and romfs_arg.is_dir())
-    # An update without explicit sources can use the installed ExeFS and packed RomFS if the recorded dump is gone.
-    # The Data checkpoint identifies the verified copy. A loose in-place RomFS still needs its original folder.
+    # An update without explicit sources reuses the installed, checkpointed copy even while the original dump is
+    # still present. Selecting either source explicitly opts back into full validation; a loose in-place RomFS still
+    # needs its original folder. The checkpoint fields below let Data.current() cheaply confirm the installed copy.
     dest_source = bool(
-        old and use_recorded_source and not nup_package and source_missing and not recorded.get('romfs_in_place') and
-        'sha256' in old.get('steps', {}).get('dkb_data', {}) and
+        old and use_recorded_source and not nup_package and not recorded.get('romfs_in_place') and
+        {'key', 'sha256', 'size', 'mtime_ns', 'index_sha256'} <= data_record.keys() and
         (dest / 'exefs').is_dir() and (dest / 'romfs' / 'romfs.bin').is_file() and
         (dest / 'romfs' / 'index.json').is_file())
     if dest_source:
@@ -473,10 +475,13 @@ def preflight(layout, options, dest, temp, rep):
     if packed:
         ensure_plain(romfs / 'index.json')
         ensure_plain(romfs / 'romfs.bin')
-        manifest = pack_manifest(romfs)
+        # A recorded install is checked against its size, mtime and index fingerprint by Data.current(); do not
+        # hash the entire multi-gigabyte image again on every ordinary update. Explicit sources and --verify retain
+        # the full image checksum check.
+        manifest = pack_manifest(romfs, verify_image=not dest_source)
         check_romfs_count(layout, game, len(manifest['files']), romfs, rep)
         files = None
-        romfs_id = digest(manifest)
+        romfs_id = None if dest_source else digest(manifest)
         romfs_size = 0 if dest_source else manifest['romfs_size']   # verified where it is: nothing is copied
     else:
         files = files if nup_arg else inventory(romfs, rep)
