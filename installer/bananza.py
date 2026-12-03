@@ -412,8 +412,9 @@ def preflight(layout, options, dest, temp, rep):
         source_missing = use_recorded_source and not (
             exefs_arg and romfs_arg and exefs_arg.is_dir() and romfs_arg.is_dir())
     # An update without explicit sources reuses the installed, checkpointed copy even while the original dump is
-    # still present. Selecting either source explicitly opts back into full validation; a loose in-place RomFS still
-    # needs its original folder. The checkpoint fields below let Data.current() cheaply confirm the installed copy.
+    # still present. Selecting either source explicitly, --verify, or switching to in-place mode opts back into the
+    # recorded source. A loose in-place RomFS still needs its original folder; the checkpoint cheaply confirms packed
+    # copies without reading their multi-gigabyte image contents.
     dest_source = bool(
         old and use_recorded_source and not nup_package and (not nup_arg or source_missing) and
         (not getattr(options, 'verify', False) or source_missing) and

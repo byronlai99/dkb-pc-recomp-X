@@ -1484,9 +1484,10 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
 
         code, events = self.run_install()
         self.assertEqual(code, 0, events)
-        self.assertIn('dkb_data', [step for step, _ in self.calls])
+        record = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+        self.assertIn('loose', record)  # Data ran, but in-place packing does not invoke an external tool.
         self.assertFalse((self.dest / 'romfs' / 'romfs.bin').exists())
-        self.assertEqual(b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']['loose'],
+        self.assertEqual(record['loose'],
                          str(self.romfs.resolve()))
 
     def test_romfs_in_place_packs_nothing_and_switches_back(self):
