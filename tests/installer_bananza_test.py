@@ -771,15 +771,26 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
             code, events = self.run_install()
         self.assertEqual(code, 0, events)
 
-    def test_explicitly_reselected_romfs_is_revalidated(self):
+    def test_ordinary_update_keeps_snapshot_until_sources_are_reselected(self):
         self.assertEqual(self.run_install()[0], 0)
+        image = self.dest / 'romfs' / 'romfs.bin'
+        installed_sha256 = b.sha256(image)
         (self.romfs / 'other.bin').write_bytes(b'updated source file')
+        self.options.exefs = self.options.romfs = None
+
+        with patch.object(b, 'inventory', side_effect=AssertionError('ordinary update must keep the installed snapshot')):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(b.sha256(image), installed_sha256)
+
+        self.options.exefs, self.options.romfs = self.exefs, self.romfs
         with patch.object(b, 'inventory', wraps=b.inventory) as scan:
             code, events = self.run_install()
         self.assertEqual(code, 0, events)
         scan.assert_called_once()
-        self.assertEqual(b.sha256(self.dest / 'romfs' / 'romfs.bin'),
-                         b.sha256(self.loose_pack(self.romfs) / 'romfs.bin'))
+        self.assertNotEqual(b.sha256(image), installed_sha256)
+        self.assertEqual(b.sha256(image), b.sha256(self.loose_pack(self.romfs) / 'romfs.bin'))
 
     def test_changed_installed_romfs_falls_back_to_existing_source(self):
         self.assertEqual(self.run_install()[0], 0)
@@ -1270,6 +1281,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         with image.open('r+b') as f:
             f.write(b'bad')
         os.utime(image, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.options.exefs = self.options.romfs = None
         self.options.verify = True
         self.calls.clear()
         self.assertEqual(self.run_install()[0], 0)

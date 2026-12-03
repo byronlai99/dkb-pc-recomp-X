@@ -774,7 +774,7 @@ class Data(Step):
                     (record.get('romfs_file_count') is None or
                      len(manifest['files']) == record['romfs_file_count']) and
                     sha256(ctx.dest / 'romfs' / 'index.json') == record['index_sha256'])
-        except (InstallError, KeyError):
+        except (InstallError, KeyError, OSError):
             return False
 
     def run(self, ctx):
