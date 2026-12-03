@@ -753,6 +753,25 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(code, 0, events)
         self.assertEqual(self.calls, [])
 
+    def test_updated_expected_romfs_count_rechecks_available_source(self):
+        (self.romfs / 'other.bin').unlink()
+        self.assertEqual(self.run_install()[0], 0)
+        (self.romfs / 'other.bin').write_bytes(b'new source entry')
+
+        expected = self.root / 'tools/data/expected-dkb100.json'
+        data = json.loads(expected.read_text(encoding='utf-8'))
+        data.update(romfs_file_count=2, romfs_file_count_update_only=2)
+        expected.write_text(json.dumps(data), encoding='utf-8')
+        self.options.exefs = self.options.romfs = None
+        self.calls.clear()
+
+        with patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
+        self.assertIn('dkb_data', [step for step, _ in self.calls])
+        self.assertEqual(b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']['romfs_file_count'], 2)
+
     def test_existing_install_migrates_romfs_file_count_once(self):
         self.assertEqual(self.run_install()[0], 0)
         state = b.statefile.load(self.dest, b.STATE)
@@ -777,6 +796,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         installed_sha256 = b.sha256(image)
         (self.romfs / 'other.bin').write_bytes(b'updated source file')
         self.options.exefs = self.options.romfs = None
+        self.calls.clear()
 
         with patch.object(b, 'inventory', side_effect=AssertionError('ordinary update must keep the installed snapshot')):
             code, events = self.run_install()

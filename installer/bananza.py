@@ -154,6 +154,14 @@ def inventory(root, reporter):
 ROMFS_SHORT_OK = 0.01   # check_romfs_count: the share of a version's RomFS files a dump may lack and still install
 
 
+def romfs_count_incomplete(layout, game, count):
+    """Whether the cached count would fail the version's hard incomplete-extraction threshold."""
+    data = json.loads((layout.tools / 'data' / f'expected-{game}.json').read_text(encoding='utf-8'))
+    most = data.get('romfs_file_count')
+    least = data.get('romfs_file_count_update_only', most)
+    return most is not None and least is not None and count < least * (1 - ROMFS_SHORT_OK)
+
+
 def check_romfs_count(layout, game, count, path, reporter):
     """A RomFS with fewer files than the version has is an incomplete extraction (#632: the game then fails to load a
     resource and crashes); more files are mods or leftovers and only warn. Add-ons are left out of `count` by every
@@ -175,6 +183,10 @@ def check_romfs_count(layout, game, count, path, reporter):
 
 
 def pack_manifest(folder, verify_image=True):
+    """Validate the packed index; optionally hash the whole image.
+
+    Skipping the image hash is safe only after the caller matched the recorded image size/mtime and index SHA-256.
+    """
     try:
         m = json.loads((folder / 'index.json').read_text(encoding='utf-8'))
         if m.get('status') != 'pass' or not isinstance(m['files'], list) or not m['files']:
@@ -424,6 +436,22 @@ def preflight(layout, options, dest, temp, rep):
                     raise
                 if source_missing:
                     raise
+                dest_source = dest_source_cached = False
+        if dest_source_cached:
+            cached_count = data_record.get('romfs_file_count')
+            if not isinstance(cached_count, int) or isinstance(cached_count, bool) or cached_count < 1:
+                try:
+                    manifest = pack_manifest(dest / 'romfs', verify_image=False)
+                except InstallError:
+                    if source_missing:
+                        raise
+                    dest_source = dest_source_cached = False
+                else:
+                    cached_count = len(manifest['files'])
+                    data_record['romfs_file_count'] = cached_count
+            if dest_source_cached and not source_missing and romfs_count_incomplete(layout, old['game'], cached_count):
+                # The version's expected file count changed since this snapshot was made. Recheck the still-present
+                # source rather than failing against a stale installed copy.
                 dest_source = dest_source_cached = False
     if dest_source:
         nup_arg = None
