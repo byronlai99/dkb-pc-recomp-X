@@ -747,10 +747,29 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
             return original_sha256(path)
 
         with patch.object(b, 'inventory', side_effect=AssertionError('ordinary update must not inventory loose RomFS')), \
+                patch.object(b, 'pack_manifest', side_effect=AssertionError('ordinary update must not parse the packed index')), \
                 patch.object(b, 'sha256', side_effect=reject_full_image_hash):
             code, events = self.run_install()
         self.assertEqual(code, 0, events)
         self.assertEqual(self.calls, [])
+
+    def test_existing_install_migrates_romfs_file_count_once(self):
+        self.assertEqual(self.run_install()[0], 0)
+        state = b.statefile.load(self.dest, b.STATE)
+        state['steps']['dkb_data'].pop('romfs_file_count', None)
+        b.statefile.save(self.dest, state, b.STATE)
+        self.options.exefs = self.options.romfs = None
+
+        with patch.object(b, 'pack_manifest', wraps=b.pack_manifest) as parse:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        parse.assert_called_once()
+        migrated = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+        self.assertEqual(migrated['romfs_file_count'], 2)
+
+        with patch.object(b, 'pack_manifest', side_effect=AssertionError('migrated cache should be reused')):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
 
     def test_explicitly_reselected_romfs_is_revalidated(self):
         self.assertEqual(self.run_install()[0], 0)
@@ -1247,8 +1266,10 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
     def test_corrupt_installed_pack_is_repaired_with_verify(self):
         self.assertEqual(self.run_install()[0], 0)
         image = self.dest/'romfs/romfs.bin'
+        before = image.stat()
         with image.open('r+b') as f:
             f.write(b'bad')
+        os.utime(image, ns=(before.st_atime_ns, before.st_mtime_ns))
         self.options.verify = True
         self.calls.clear()
         self.assertEqual(self.run_install()[0], 0)

@@ -402,8 +402,9 @@ def preflight(layout, options, dest, temp, rep):
     # needs its original folder. The checkpoint fields below let Data.current() cheaply confirm the installed copy.
     dest_source = bool(
         old and use_recorded_source and not nup_package and (not nup_arg or source_missing) and
+        (not getattr(options, 'verify', False) or source_missing) and
         not recorded.get('romfs_in_place') and
-        {'key', 'sha256', 'size', 'mtime_ns', 'index_sha256'} <= data_record.keys() and
+        {'key', 'sha256'} <= data_record.keys() and
         (dest / 'exefs').is_dir() and (dest / 'romfs' / 'romfs.bin').is_file() and
         (dest / 'romfs' / 'index.json').is_file())
     dest_source_cached = False
@@ -504,11 +505,17 @@ def preflight(layout, options, dest, temp, rep):
     if packed:
         ensure_plain(romfs / 'index.json')
         ensure_plain(romfs / 'romfs.bin')
-        # A recorded install is checked against its size, mtime and index fingerprint by Data.current(); do not
-        # hash the entire multi-gigabyte image again on every ordinary update. Explicit sources and --verify retain
-        # the full image checksum check.
-        manifest = pack_manifest(romfs, verify_image=not dest_source_cached)
-        check_romfs_count(layout, game, len(manifest['files']), romfs, rep)
+        # A valid installed checkpoint carries the file count too, so ordinary updates need not even parse the
+        # 77k-entry index. Older installs are migrated once by reading the index, without hashing the full image.
+        count = data_record.get('romfs_file_count') if dest_source_cached else None
+        if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+            manifest = pack_manifest(romfs, verify_image=not dest_source_cached)
+            count = len(manifest['files'])
+            if dest_source_cached:
+                data_record['romfs_file_count'] = count
+        else:
+            manifest = None
+        check_romfs_count(layout, game, count, romfs, rep)
         files = None
         romfs_id = None if dest_source_cached else digest(manifest)
         romfs_size = 0 if dest_source else manifest['romfs_size']   # verified where it is: nothing is copied
@@ -762,8 +769,12 @@ class Data(Step):
         if 'loose' in record:
             return self.current(ctx, record)
         try:
-            return pack_manifest(ctx.dest / 'romfs')['romfs_sha256'] == record['sha256']
-        except InstallError:
+            manifest = pack_manifest(ctx.dest / 'romfs')
+            return (manifest['romfs_sha256'] == record['sha256'] and
+                    (record.get('romfs_file_count') is None or
+                     len(manifest['files']) == record['romfs_file_count']) and
+                    sha256(ctx.dest / 'romfs' / 'index.json') == record['index_sha256'])
+        except (InstallError, KeyError):
             return False
 
     def run(self, ctx):
@@ -827,7 +838,8 @@ class Data(Step):
                 ctx.reporter.log(f'{self.id}: add-on content {folder.name} not installed: {e}')
         image = ctx.dest / 'romfs' / 'romfs.bin'
         return {'sha256': manifest['romfs_sha256'], 'size': image.stat().st_size, 'mtime_ns': image.stat().st_mtime_ns,
-                'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json')}
+                'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json'),
+                'romfs_file_count': len(manifest['files'])}
 
 
     def verify_in_place(self, ctx):
@@ -835,7 +847,8 @@ class Data(Step):
         expected_exefs(ctx.layout, ctx.dest / 'exefs', ctx.info['game'])
         romfs = ctx.dest / 'romfs'
         recorded = ctx.state['steps']['dkb_data']
-        if pack_manifest(romfs)['romfs_sha256'] != recorded['sha256']:
+        manifest = pack_manifest(romfs)
+        if manifest['romfs_sha256'] != recorded['sha256']:
             raise InstallError('dkb.input_changed', path=str(romfs))
         index = romfs / 'index.json'
         index_sha256 = sha256(index)
@@ -843,7 +856,7 @@ class Data(Step):
             raise InstallError('dkb.input_changed', path=str(index))
         image = romfs / 'romfs.bin'
         return {'sha256': recorded['sha256'], 'size': image.stat().st_size, 'mtime_ns': image.stat().st_mtime_ns,
-                'index_sha256': index_sha256}
+                'index_sha256': index_sha256, 'romfs_file_count': len(manifest['files'])}
 
     def in_place(self, ctx, stage, romfs):
         """index.json of the folder as dkb_pack_romfs.py would pack it (the offsets only size the index), with each
