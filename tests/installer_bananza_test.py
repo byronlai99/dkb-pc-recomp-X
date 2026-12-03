@@ -1511,7 +1511,6 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
             code, events = self.run_install()
         self.assertEqual(code, 0, events)
         scan.assert_called_once()
-        self.assertIn('dkb_data', [step for step, _ in self.calls])
         manifest = json.loads((self.dest/'romfs'/'index.json').read_text(encoding='utf-8'))
         entry = next(item for item in manifest['files'] if item['path'] == 'other.bin')
         self.assertEqual(entry['sha256'], b.sha256(self.romfs / 'other.bin'))

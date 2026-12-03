@@ -174,6 +174,14 @@ def check_romfs_count(layout, game, count, path, reporter):
     reporter.warning('warn.dkb_romfs_short' if count < least else 'warn.dkb_romfs_extra', **params)
 
 
+def romfs_count_incomplete(layout, game, count):
+    """Whether a cached count would fail the version's hard incomplete-extraction threshold."""
+    data = json.loads((layout.tools / 'data' / f'expected-{game}.json').read_text(encoding='utf-8'))
+    most = data.get('romfs_file_count')
+    least = data.get('romfs_file_count_update_only', most)
+    return most is not None and least is not None and count < least * (1 - ROMFS_SHORT_OK)
+
+
 def pack_manifest(folder, verify_image=True):
     """Validate the packed index; optionally hash the whole image.
 
