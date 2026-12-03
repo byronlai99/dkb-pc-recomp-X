@@ -963,7 +963,8 @@ class Data(Step):
         expected_exefs(ctx.layout, ctx.dest / 'exefs', ctx.info['game'])
         romfs = ctx.dest / 'romfs'
         recorded = ctx.state['steps']['dkb_data']
-        if pack_manifest(romfs)['romfs_sha256'] != recorded['sha256']:
+        manifest = pack_manifest(romfs)
+        if manifest['romfs_sha256'] != recorded['sha256']:
             raise InstallError('dkb.input_changed', path=str(romfs))
         index = romfs / 'index.json'
         index_sha256 = sha256(index)
