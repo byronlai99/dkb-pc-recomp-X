@@ -734,6 +734,40 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual({e['step'] for e in events if e['type']=='step' and e['state']=='skipped'},
                          {'dkb_data','dkb_translator','lift','compile','dkb_shaders','dkb_wide','dkb_prompts','dkb_fsr4','dkb_dlss','dkb_renhdrum','dkb_verify'})
 
+    def test_update_reuses_installed_romfs_without_rescanning_sources(self):
+        self.assertEqual(self.run_install()[0], 0)
+        state = b.statefile.load(self.dest, b.STATE)
+        record = state['steps']['dkb_data']
+        record.pop('romfs_file_count', None)
+        record.pop('romfs_index_schema', None)
+        b.statefile.save(self.dest, state, b.STATE)
+        self.options.exefs = self.options.romfs = None
+        self.calls.clear()
+        image = self.dest / 'romfs' / 'romfs.bin'
+        original_sha256 = b.sha256
+
+        def reject_full_image_hash(path):
+            if Path(path) == image:
+                raise AssertionError('ordinary update must not hash the full packed RomFS image')
+            return original_sha256(path)
+
+        with patch.object(b, 'inventory', side_effect=AssertionError('ordinary update must not inventory loose RomFS')), \
+                patch.object(b, 'pack_manifest', wraps=b.pack_manifest) as parse, \
+                patch.object(b, 'sha256', side_effect=reject_full_image_hash):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        parse.assert_called_once()
+        migrated = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+        self.assertGreater(migrated['romfs_file_count'], 0)
+        self.assertEqual(migrated['romfs_index_schema'], b.ROMFS_INDEX_SCHEMA)
+
+        with patch.object(b, 'inventory', side_effect=AssertionError('ordinary update must not inventory loose RomFS')), \
+                patch.object(b, 'pack_manifest', side_effect=AssertionError('migrated packed index must be cached')), \
+                patch.object(b, 'sha256', side_effect=reject_full_image_hash):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertEqual(self.calls, [])
+
     def test_wide_presets_install_both_variants_and_repair_without_rebuild(self):
         self.assertEqual(self.run_install()[0], 0)
         for name in b.WIDE_FOLDERS:
@@ -1389,6 +1423,115 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(self.run_install()[0], 0)
         self.assertTrue((self.dest/'romfs/romfs.bin').is_file())
         self.assertNotIn('romfs_dir =', (self.dest/'dkb.ini').read_text(encoding='utf-8'))
+
+    def test_ordinary_update_reuses_in_place_romfs_without_rescanning_sources(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        record = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+        self.assertEqual(record['romfs_file_count'], 2)
+        self.assertEqual(record['romfs_index_schema'], b.ROMFS_INDEX_SCHEMA)
+        self.assertEqual(record['sha256'],
+                         json.loads((self.dest/'romfs'/'index.json').read_text(encoding='utf-8'))['romfs_sha256'])
+
+        self.options.exefs = self.options.romfs = None
+        self.calls.clear()
+        for enabled in (True, False):
+            self.options.romfs_in_place = enabled
+            with patch.object(b, 'inventory', side_effect=AssertionError('ordinary in-place update must not inventory loose RomFS')), \
+                    patch.object(b, 'load_loose_manifest', side_effect=AssertionError('current in-place index must not be parsed')):
+                code, events = self.run_install()
+            self.assertEqual(code, 0, events)
+            self.assertEqual(self.calls, [])
+            self.assertFalse((self.dest/'romfs'/'romfs.bin').exists())
+
+    def test_in_place_update_keeps_snapshot_until_sources_are_reselected(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        index = self.dest / 'romfs' / 'index.json'
+        original_index_hash = b.sha256(index)
+        (self.romfs / 'other.bin').write_bytes(b'updated source file')
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+        self.calls.clear()
+
+        with patch.object(b, 'inventory', side_effect=AssertionError('ordinary in-place update must keep the saved snapshot')):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(b.sha256(index), original_index_hash)
+
+        self.options.exefs, self.options.romfs = self.exefs, self.romfs
+        self.options.romfs_in_place = True
+        with patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
+        manifest = json.loads(index.read_text(encoding='utf-8'))
+        changed = next(entry for entry in manifest['files'] if entry['path'] == 'other.bin')
+        self.assertEqual(changed['sha256'], b.sha256(self.romfs / 'other.bin'))
+
+    def test_existing_in_place_install_migrates_cached_metadata_once(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        state = b.statefile.load(self.dest, b.STATE)
+        record = state['steps']['dkb_data']
+        record.pop('sha256', None)
+        record.pop('romfs_file_count', None)
+        record.pop('romfs_index_schema', None)
+        b.statefile.save(self.dest, state, b.STATE)
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+        self.calls.clear()
+
+        with patch.object(b, 'inventory', side_effect=AssertionError('migration must not scan loose files')), \
+                patch.object(b, 'load_loose_manifest', wraps=b.load_loose_manifest) as parse:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        parse.assert_called_once()
+        migrated = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+        self.assertEqual(migrated['romfs_file_count'], 2)
+        self.assertEqual(migrated['romfs_index_schema'], b.ROMFS_INDEX_SCHEMA)
+        self.assertTrue(migrated['sha256'])
+
+        with patch.object(b, 'inventory', side_effect=AssertionError('migrated in-place snapshot should be reused')), \
+                patch.object(b, 'load_loose_manifest', side_effect=AssertionError('migration must only happen once')):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+
+    def test_verify_hashes_in_place_romfs_source(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        (self.romfs / 'other.bin').write_bytes(b'changed before verify')
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+        self.options.verify = True
+        self.calls.clear()
+
+        with patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
+        self.assertIn('dkb_data', [step for step, _ in self.calls])
+        manifest = json.loads((self.dest/'romfs'/'index.json').read_text(encoding='utf-8'))
+        entry = next(item for item in manifest['files'] if item['path'] == 'other.bin')
+        self.assertEqual(entry['sha256'], b.sha256(self.romfs / 'other.bin'))
+
+    def test_in_place_checkpoint_invalidated_after_preflight_rebuilds_safely(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+        original_current = b.Data.current
+
+        def stale_current(step, ctx, record):
+            if 'loose' in record:
+                return False
+            return original_current(step, ctx, record)
+
+        with patch.object(b.Data, 'current', stale_current), patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
 
     def test_romfs_in_place_refuses_a_packed_folder(self):
         packed = self.root / 'packed input'
