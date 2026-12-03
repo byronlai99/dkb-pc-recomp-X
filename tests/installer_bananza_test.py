@@ -1437,19 +1437,101 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.calls.clear()
         for enabled in (True, False):
             self.options.romfs_in_place = enabled
-            with patch.object(b, 'inventory', side_effect=AssertionError('ordinary in-place update must not inventory loose RomFS')), \
-                    patch.object(b, 'load_loose_manifest', side_effect=AssertionError('current in-place index must not be parsed')):
+            with patch.object(b, 'inventory', side_effect=AssertionError('ordinary in-place update must not hash loose RomFS')), \
+                    patch.object(b, 'load_loose_manifest', wraps=b.load_loose_manifest) as parse:
                 code, events = self.run_install()
             self.assertEqual(code, 0, events)
+            parse.assert_called_once()
             self.assertEqual(self.calls, [])
             self.assertFalse((self.dest/'romfs'/'romfs.bin').exists())
+
+    def test_release_update_reuses_packed_romfs_checkpoint_without_full_hash(self):
+        self.assertEqual(self.run_install()[0], 0)
+        self.layout = b.replace(self.layout, release='test-update')
+        self.options.exefs = self.options.romfs = None
+        self.calls.clear()
+        image = self.dest / 'romfs' / 'romfs.bin'
+        original_sha256 = b.sha256
+
+        def reject_full_image_hash(path):
+            if Path(path) == image:
+                raise AssertionError('release update must not hash the full packed RomFS image')
+            return original_sha256(path)
+
+        with patch.object(b, 'inventory', side_effect=AssertionError('packed checkpoint update must not inventory loose RomFS')), \
+                patch.object(b, 'pack_manifest', side_effect=AssertionError('packed checkpoint update must not re-parse the image')), \
+                patch.object(b, 'sha256', side_effect=reject_full_image_hash):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertNotIn('dkb_data', [step for step, _ in self.calls])
+
+    def test_release_update_reuses_in_place_checkpoint_after_file_stats(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        self.layout = b.replace(self.layout, release='test-update')
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+        self.calls.clear()
+
+        with patch.object(b, 'inventory', side_effect=AssertionError('release update must not hash loose RomFS')), \
+                patch.object(b, 'load_loose_manifest', wraps=b.load_loose_manifest) as parse:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        parse.assert_called_once()
+        self.assertNotIn('dkb_data', [step for step, _ in self.calls])
+
+    def test_in_place_checkpoint_revalidates_when_a_file_is_resized_or_missing(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+
+        (self.romfs / 'other.bin').write_bytes(b'resized file')
+        self.calls.clear()
+        with patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
+        self.assertIn('dkb_data', [step for step, _ in self.calls])
+        index = self.dest / 'romfs' / 'index.json'
+        manifest = json.loads(index.read_text(encoding='utf-8'))
+        resized = next(entry for entry in manifest['files'] if entry['path'] == 'other.bin')
+        self.assertEqual(resized['size'], len(b'resized file'))
+
+        (self.romfs / 'folder' / 'café.bin').unlink()
+        self.calls.clear()
+        with patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
+        self.assertIn('dkb_data', [step for step, _ in self.calls])
+        manifest = json.loads(index.read_text(encoding='utf-8'))
+        self.assertNotIn('folder/café.bin', [entry['path'] for entry in manifest['files']])
+
+    def test_packer_change_invalidates_cached_in_place_data_key(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        old_record = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+        packer = self.root / 'tools' / 'dkb_pack_romfs.py'
+        packer.write_text(packer.read_text(encoding='utf-8') + '\n# simulated packer fix\n')
+        self.calls.clear()
+
+        with patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
+        self.assertIn('dkb_data', [step for step, _ in self.calls])
+        new_record = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+        self.assertNotEqual(new_record['romfs_data_format'], old_record['romfs_data_format'])
 
     def test_in_place_update_keeps_snapshot_until_sources_are_reselected(self):
         self.options.romfs_in_place = True
         self.assertEqual(self.run_install()[0], 0)
         index = self.dest / 'romfs' / 'index.json'
         original_index_hash = b.sha256(index)
-        (self.romfs / 'other.bin').write_bytes(b'updated source file')
+        (self.romfs / 'other.bin').write_bytes(b'X' * 251)  # same size: metadata-only checks do not detect content edits
         self.options.exefs = self.options.romfs = None
         self.options.romfs_in_place = False
         self.calls.clear()
