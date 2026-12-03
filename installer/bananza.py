@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -152,6 +153,19 @@ def inventory(root, reporter):
 
 ROMFS_SHORT_OK = 0.01   # check_romfs_count: the share of a version's RomFS files a dump may lack and still install
 ROMFS_INDEX_SCHEMA = 1  # bump when pack_manifest/load_loose_manifest's accepted index format or rules change
+ROMFS_DATA_FORMAT_VERSION = 1  # bump when the Data step's saved output/checkpoint format changes
+
+
+def romfs_count_limits(layout, game):
+    data = json.loads((layout.tools / 'data' / f'expected-{game}.json').read_text(encoding='utf-8'))
+    most = data.get('romfs_file_count')
+    least = data.get('romfs_file_count_update_only', most)
+    return data, most, least
+
+
+def romfs_count_too_short(count, least):
+    """The single hard-incomplete threshold shared by fresh and cached RomFS checks."""
+    return least is not None and count < least * (1 - ROMFS_SHORT_OK)
 
 
 def check_romfs_count(layout, game, count, path, reporter):
@@ -162,24 +176,20 @@ def check_romfs_count(layout, game, count, path, reporter):
     loads, and the update laid over a base keeps them (#634: 41 of them on 3.2.0). Dumps that played fine still come a
     little short (one 3.2.0 .nup with 132 files fewer than the update alone), so up to ROMFS_SHORT_OK of the files
     missing only warns; #632's extraction lacked a quarter of them. A version file without the count skips the check."""
-    data = json.loads((layout.tools / 'data' / f'expected-{game}.json').read_text(encoding='utf-8'))
-    most = data.get('romfs_file_count')
-    least = data.get('romfs_file_count_update_only', most)
-    if most is None or least <= count <= most:
+    data, most, least = romfs_count_limits(layout, game)
+    if most is None or least is None or least <= count <= most:
         return
     params = dict(path=str(path), count=count, expected=least if count < least else most,
                   version=data.get('display_version', game))
-    if count < least * (1 - ROMFS_SHORT_OK):
+    if romfs_count_too_short(count, least):
         raise InstallError('dkb.romfs_incomplete', **params)
     reporter.warning('warn.dkb_romfs_short' if count < least else 'warn.dkb_romfs_extra', **params)
 
 
 def romfs_count_incomplete(layout, game, count):
     """Whether a cached count would fail the version's hard incomplete-extraction threshold."""
-    data = json.loads((layout.tools / 'data' / f'expected-{game}.json').read_text(encoding='utf-8'))
-    most = data.get('romfs_file_count')
-    least = data.get('romfs_file_count_update_only', most)
-    return most is not None and least is not None and count < least * (1 - ROMFS_SHORT_OK)
+    _, most, least = romfs_count_limits(layout, game)
+    return most is not None and romfs_count_too_short(count, least)
 
 
 def pack_manifest(folder, verify_image=True):
@@ -254,27 +264,37 @@ def load_loose_manifest(index, source):
 
 
 def loose_checkpoint_current(folder, source, record):
-    """Return the cached loose RomFS count/hash after cheap checkpoint checks; migrate old records once."""
+    """Validate the saved loose index and stat each indexed file without opening or hashing file contents."""
     try:
-        source = Path(source).resolve()
-        loose = Path(record['loose']).resolve()
+        source = Path(source)
+        ensure_plain(source)
+        source = source.resolve()
+        loose = Path(record['loose'])
+        ensure_plain(loose)
+        loose = loose.resolve()
         if loose != source or not loose.is_dir():
             return None
         index = folder / 'index.json'
         ensure_plain(index)
         if not index.is_file() or sha256(index) != record['index_sha256']:
             return None
-        count = record.get('romfs_file_count')
-        source_hash = record.get('sha256')
-        valid_hash = (isinstance(source_hash, str) and len(source_hash) == 64 and
-                      all(ch in '0123456789abcdef' for ch in source_hash))
+
+        # The runtime uses the saved index to open loose files. Check every indexed path exactly as it will be
+        # consumed: it must still be a regular file of the recorded size. Do not hash the file contents here.
+        manifest = load_loose_manifest(index, source)
+        for entry in manifest['files']:
+            path = source / entry['path']
+            ensure_plain(path)
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size != entry['size']:
+                return None
+
+        count, source_hash = len(manifest['files']), manifest['romfs_sha256']
         if (record.get('romfs_index_schema') != ROMFS_INDEX_SCHEMA or
-                not isinstance(count, int) or isinstance(count, bool) or count < 1 or not valid_hash):
-            manifest = load_loose_manifest(index, source)
-            count, source_hash = len(manifest['files']), manifest['romfs_sha256']
+                record.get('romfs_file_count') != count or record.get('sha256') != source_hash):
             record.update(sha256=source_hash, romfs_file_count=count, romfs_index_schema=ROMFS_INDEX_SCHEMA)
         return count, source_hash
-    except (OSError, KeyError, TypeError, ValueError):
+    except (InstallError, OSError, KeyError, TypeError, ValueError):
         return None
 
 
@@ -452,6 +472,12 @@ def preflight(layout, options, dest, temp, rep):
         raise InstallError('dkb.nup_and_folders')
     recorded = old['sources'] if old else {}
     data_record = old.get('steps', {}).get('dkb_data', {}) if old else {}
+    pipeline = digest(*(sha256(Path(__file__).with_name(n)) for n in ('bananza.py', 'runner.py', 'state.py')))
+    packer = layout.tools / 'dkb_pack_romfs.py'
+    romfs_data_format = (digest(ROMFS_DATA_FORMAT_VERSION, pipeline, sha256(packer))
+                         if packer.is_file() else None)
+    data_format_current = (romfs_data_format is not None and
+                           data_record.get('romfs_data_format') == romfs_data_format)
     use_recorded_source = not (nup_arg or options.exefs or options.romfs)
     if use_recorded_source and recorded.get('nup'):
         nup_arg = [Path(recorded['nup']), *map(Path, recorded.get('nup_extra', ()))]
@@ -472,6 +498,7 @@ def preflight(layout, options, dest, temp, rep):
     # Loose in-place RomFS has its own checkpoint below because the game reads that source folder directly.
     dest_source = bool(
         old and use_recorded_source and not nup_package and (not nup_arg or source_missing) and
+        (data_format_current or source_missing) and
         (not getattr(options, 'verify', False) or source_missing) and
         not getattr(options, 'romfs_in_place', False) and not recorded.get('romfs_in_place') and
         {'key', 'sha256'} <= data_record.keys() and
@@ -481,7 +508,7 @@ def preflight(layout, options, dest, temp, rep):
     if dest_source:
         ensure_plain(dest / 'romfs' / 'romfs.bin')
         ensure_plain(dest / 'romfs' / 'index.json')
-        dest_source_cached = packed_checkpoint_current(dest / 'romfs', data_record)
+        dest_source_cached = data_format_current and packed_checkpoint_current(dest / 'romfs', data_record)
         if not dest_source_cached and not source_missing:
             dest_source = False
         if dest_source_cached:
@@ -517,7 +544,7 @@ def preflight(layout, options, dest, temp, rep):
     # Explicitly reselecting either source or --verify opts back into a full source inventory.
     dest_in_place_cached = False
     if (old and use_recorded_source and not nup_arg and not nup_package and not source_missing and
-            not getattr(options, 'verify', False) and recorded.get('romfs_in_place') and
+            data_format_current and not getattr(options, 'verify', False) and recorded.get('romfs_in_place') and
             exefs_arg and romfs_arg):
         ensure_plain((dest / 'romfs').absolute())
         checkpoint = loose_checkpoint_current(dest / 'romfs', romfs_arg, data_record)
@@ -681,7 +708,7 @@ def preflight(layout, options, dest, temp, rep):
                 owner=owner, translator=translator, identity=identity,
                 dotnet=dotnet, packed=packed, in_place=in_place, dest_source=dest_source,
                 dest_source_cached=dest_source_cached, dest_in_place_cached=dest_in_place_cached,
-                pipeline=digest(*(sha256(Path(__file__).with_name(n)) for n in ('bananza.py', 'runner.py', 'state.py'))))
+                pipeline=pipeline, romfs_data_format=romfs_data_format)
 
 
 class BananzaContext(Context):
@@ -846,8 +873,10 @@ class Data(Step):
 
     def key(self, ctx):
         if ctx.info['dest_source'] or ctx.info['dest_in_place_cached']:
-            # Keep the checkpoint for installed data (or the recorded live source) on ordinary updates.
-            return ctx.state['steps']['dkb_data']['key']
+            # Reuse the saved key only while the Data output format and all data-producing code are unchanged.
+            record = ctx.state['steps'].get('dkb_data', {})
+            if record.get('romfs_data_format') == ctx.info['romfs_data_format']:
+                return record['key']
         parts = [ctx.info['hashes'], ctx.info['romfs_id'], ctx.info['pipeline'],
                  sha256(ctx.layout.tools / 'dkb_pack_romfs.py')]
         if ctx.info['in_place']:
@@ -863,9 +892,14 @@ class Data(Step):
         return digest(*parts)
 
     def current(self, ctx, record):
+        if record.get('romfs_data_format') != ctx.info['romfs_data_format']:
+            return False
         try:
             expected_exefs(ctx.layout, ctx.dest / 'exefs', ctx.info['game'])
             if 'loose' in record:
+                if ctx.info.get('dest_in_place_cached'):
+                    # preflight already checked the index fingerprint and every indexed file's existence and size
+                    return True
                 loose = Path(record['loose'])
                 source = Path(ctx.info['sources']['romfs'])
                 return (loose.resolve() == source.resolve() and loose.is_dir() and
@@ -875,6 +909,9 @@ class Data(Step):
             return False
 
     def verify(self, ctx, record):
+        if not ctx.verify and (ctx.info.get('dest_source_cached') or ctx.info.get('dest_in_place_cached')):
+            # A release update may keep a current checkpoint; --verify deliberately bypasses this fast path.
+            return self.current(ctx, record)
         if 'loose' in record:
             try:
                 files = ctx.info['files']
@@ -963,7 +1000,8 @@ class Data(Step):
         image = ctx.dest / 'romfs' / 'romfs.bin'
         return {'sha256': manifest['romfs_sha256'], 'size': image.stat().st_size, 'mtime_ns': image.stat().st_mtime_ns,
                 'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json'),
-                'romfs_file_count': len(manifest['files']), 'romfs_index_schema': ROMFS_INDEX_SCHEMA}
+                'romfs_file_count': len(manifest['files']), 'romfs_index_schema': ROMFS_INDEX_SCHEMA,
+                'romfs_data_format': ctx.info['romfs_data_format']}
 
 
     def verify_in_place(self, ctx):
@@ -981,7 +1019,8 @@ class Data(Step):
         image = romfs / 'romfs.bin'
         return {'sha256': recorded['sha256'], 'size': image.stat().st_size, 'mtime_ns': image.stat().st_mtime_ns,
                 'index_sha256': index_sha256, 'romfs_file_count': len(manifest['files']),
-                'romfs_index_schema': ROMFS_INDEX_SCHEMA}
+                'romfs_index_schema': ROMFS_INDEX_SCHEMA,
+                'romfs_data_format': ctx.info['romfs_data_format']}
 
     def in_place(self, ctx, stage, romfs):
         """index.json of the folder as dkb_pack_romfs.py would pack it (the offsets only size the index), with each
@@ -1003,6 +1042,7 @@ class Data(Step):
         set_romfs_dir(ctx, str(romfs))
         return {'loose': str(romfs), 'sha256': ctx.info['romfs_id'],
                 'romfs_file_count': len(ctx.info['files']), 'romfs_index_schema': ROMFS_INDEX_SCHEMA,
+                'romfs_data_format': ctx.info['romfs_data_format'],
                 'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json')}
 
 
