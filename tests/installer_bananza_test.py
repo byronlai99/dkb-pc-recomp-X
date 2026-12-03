@@ -1526,6 +1526,29 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         new_record = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
         self.assertNotEqual(new_record['romfs_data_format'], old_record['romfs_data_format'])
 
+    def test_installer_pipeline_change_invalidates_cached_in_place_data_key(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        old_record = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+
+        original_sha256 = b.sha256
+        changed_file = Path(b.__file__).resolve()
+
+        def changed_pipeline_hash(path):
+            if Path(path).resolve() == changed_file:
+                return 'f' * 64
+            return original_sha256(path)
+
+        with patch.object(b, 'sha256', side_effect=changed_pipeline_hash), \
+                patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
+        new_record = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+        self.assertNotEqual(new_record['romfs_data_format'], old_record['romfs_data_format'])
+
     def test_in_place_update_keeps_snapshot_until_sources_are_reselected(self):
         self.options.romfs_in_place = True
         self.assertEqual(self.run_install()[0], 0)
