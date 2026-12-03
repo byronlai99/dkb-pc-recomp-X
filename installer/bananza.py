@@ -152,6 +152,7 @@ def inventory(root, reporter):
 
 
 ROMFS_SHORT_OK = 0.01   # check_romfs_count: the share of a version's RomFS files a dump may lack and still install
+ROMFS_INDEX_SCHEMA = 1  # bump when pack_manifest's accepted index format or validation rules change
 
 
 def romfs_count_incomplete(layout, game, count):
@@ -186,6 +187,7 @@ def pack_manifest(folder, verify_image=True):
     """Validate the packed index; optionally hash the whole image.
 
     Skipping the image hash is safe only after the caller matched the recorded image size/mtime and index SHA-256.
+    Bump ROMFS_INDEX_SCHEMA when the accepted index format or its validation rules change.
     """
     try:
         m = json.loads((folder / 'index.json').read_text(encoding='utf-8'))
@@ -440,7 +442,10 @@ def preflight(layout, options, dest, temp, rep):
                 dest_source = dest_source_cached = False
         if dest_source_cached:
             cached_count = data_record.get('romfs_file_count')
-            if not isinstance(cached_count, int) or isinstance(cached_count, bool) or cached_count < 1:
+            needs_index_check = data_record.get('romfs_index_schema') != ROMFS_INDEX_SCHEMA
+            needs_index_check = (needs_index_check or not isinstance(cached_count, int) or
+                                 isinstance(cached_count, bool) or cached_count < 1)
+            if needs_index_check:
                 try:
                     manifest = pack_manifest(dest / 'romfs', verify_image=False)
                 except InstallError:
@@ -450,6 +455,7 @@ def preflight(layout, options, dest, temp, rep):
                 else:
                     cached_count = len(manifest['files'])
                     data_record['romfs_file_count'] = cached_count
+                    data_record['romfs_index_schema'] = ROMFS_INDEX_SCHEMA
             if dest_source_cached and not source_missing and romfs_count_incomplete(layout, old['game'], cached_count):
                 # The version's expected file count changed since this snapshot was made. Recheck the still-present
                 # source rather than failing against a stale installed copy.
@@ -802,6 +808,7 @@ class Data(Step):
             return (manifest['romfs_sha256'] == record['sha256'] and
                     (record.get('romfs_file_count') is None or
                      len(manifest['files']) == record['romfs_file_count']) and
+                    record.get('romfs_index_schema') == ROMFS_INDEX_SCHEMA and
                     sha256(ctx.dest / 'romfs' / 'index.json') == record['index_sha256'])
         except (InstallError, KeyError, OSError):
             return False
@@ -868,7 +875,7 @@ class Data(Step):
         image = ctx.dest / 'romfs' / 'romfs.bin'
         return {'sha256': manifest['romfs_sha256'], 'size': image.stat().st_size, 'mtime_ns': image.stat().st_mtime_ns,
                 'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json'),
-                'romfs_file_count': len(manifest['files'])}
+                'romfs_file_count': len(manifest['files']), 'romfs_index_schema': ROMFS_INDEX_SCHEMA}
 
 
     def verify_in_place(self, ctx):
@@ -885,7 +892,8 @@ class Data(Step):
             raise InstallError('dkb.input_changed', path=str(index))
         image = romfs / 'romfs.bin'
         return {'sha256': recorded['sha256'], 'size': image.stat().st_size, 'mtime_ns': image.stat().st_mtime_ns,
-                'index_sha256': index_sha256, 'romfs_file_count': len(manifest['files'])}
+                'index_sha256': index_sha256, 'romfs_file_count': len(manifest['files']),
+                'romfs_index_schema': ROMFS_INDEX_SCHEMA}
 
     def in_place(self, ctx, stage, romfs):
         """index.json of the folder as dkb_pack_romfs.py would pack it (the offsets only size the index), with each

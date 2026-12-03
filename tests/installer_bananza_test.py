@@ -753,6 +753,24 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(code, 0, events)
         self.assertEqual(self.calls, [])
 
+    def test_changed_romfs_index_schema_is_revalidated_once(self):
+        self.assertEqual(self.run_install()[0], 0)
+        state = b.statefile.load(self.dest, b.STATE)
+        state['steps']['dkb_data']['romfs_index_schema'] = b.ROMFS_INDEX_SCHEMA - 1
+        b.statefile.save(self.dest, state, b.STATE)
+        self.options.exefs = self.options.romfs = None
+
+        with patch.object(b, 'pack_manifest', wraps=b.pack_manifest) as parse:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        parse.assert_called_once()
+        migrated = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+        self.assertEqual(migrated['romfs_index_schema'], b.ROMFS_INDEX_SCHEMA)
+
+        with patch.object(b, 'pack_manifest', side_effect=AssertionError('current index schema should be cached')):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+
     def test_updated_expected_romfs_count_rechecks_available_source(self):
         (self.romfs / 'other.bin').unlink()
         self.assertEqual(self.run_install()[0], 0)
@@ -776,6 +794,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(self.run_install()[0], 0)
         state = b.statefile.load(self.dest, b.STATE)
         state['steps']['dkb_data'].pop('romfs_file_count', None)
+        state['steps']['dkb_data'].pop('romfs_index_schema', None)
         b.statefile.save(self.dest, state, b.STATE)
         self.options.exefs = self.options.romfs = None
 
