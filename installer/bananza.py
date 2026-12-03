@@ -401,7 +401,8 @@ def preflight(layout, options, dest, temp, rep):
     # still present. Selecting either source explicitly opts back into full validation; a loose in-place RomFS still
     # needs its original folder. The checkpoint fields below let Data.current() cheaply confirm the installed copy.
     dest_source = bool(
-        old and use_recorded_source and not nup_package and not recorded.get('romfs_in_place') and
+        old and use_recorded_source and not nup_package and (not nup_arg or source_missing) and
+        not recorded.get('romfs_in_place') and
         {'key', 'sha256', 'size', 'mtime_ns', 'index_sha256'} <= data_record.keys() and
         (dest / 'exefs').is_dir() and (dest / 'romfs' / 'romfs.bin').is_file() and
         (dest / 'romfs' / 'index.json').is_file())

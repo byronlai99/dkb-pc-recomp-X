@@ -766,8 +766,10 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(self.run_install()[0], 0)
         self.options.exefs = self.options.romfs = None
         image = self.dest / 'romfs' / 'romfs.bin'
+        before = image.stat()
         with image.open('r+b') as packed:
-            packed.write(b'X')   # same size, changed mtime: the cheap checkpoint must reject it
+            packed.write(b'X')
+        os.utime(image, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
         with patch.object(b, 'inventory', wraps=b.inventory) as scan:
             code, events = self.run_install()
         self.assertEqual(code, 0, events)
