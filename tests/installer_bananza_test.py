@@ -762,6 +762,18 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(b.sha256(self.dest / 'romfs' / 'romfs.bin'),
                          b.sha256(self.loose_pack(self.romfs) / 'romfs.bin'))
 
+    def test_changed_installed_romfs_falls_back_to_existing_source(self):
+        self.assertEqual(self.run_install()[0], 0)
+        self.options.exefs = self.options.romfs = None
+        image = self.dest / 'romfs' / 'romfs.bin'
+        with image.open('r+b') as packed:
+            packed.write(b'X')   # same size, changed mtime: the cheap checkpoint must reject it
+        with patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
+        self.assertEqual(b.sha256(image), b.sha256(self.loose_pack(self.romfs) / 'romfs.bin'))
+
     def test_wide_presets_install_both_variants_and_repair_without_rebuild(self):
         self.assertEqual(self.run_install()[0], 0)
         for name in b.WIDE_FOLDERS:

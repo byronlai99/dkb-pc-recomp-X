@@ -197,6 +197,16 @@ def pack_manifest(folder, verify_image=True):
         raise InstallError('dkb.pack_invalid', path=str(folder), detail=str(e)) from None
 
 
+def packed_checkpoint_current(folder, record):
+    """Cheaply check the installed packed RomFS against its checkpoint without reading the image contents."""
+    try:
+        image = folder / 'romfs.bin'
+        return (image.stat().st_size == record['size'] and image.stat().st_mtime_ns == record['mtime_ns'] and
+                sha256(folder / 'index.json') == record['index_sha256'])
+    except (OSError, KeyError, TypeError):
+        return False
+
+
 def expected_exefs(layout, exefs, game=GAME):
     expected = json.loads((layout.tools / 'data' / f'expected-{game}.json').read_text(encoding='utf-8'))
     hashes = expected['exefs_sha256']
@@ -395,6 +405,19 @@ def preflight(layout, options, dest, temp, rep):
         {'key', 'sha256', 'size', 'mtime_ns', 'index_sha256'} <= data_record.keys() and
         (dest / 'exefs').is_dir() and (dest / 'romfs' / 'romfs.bin').is_file() and
         (dest / 'romfs' / 'index.json').is_file())
+    if dest_source:
+        # If the installed checkpoint has changed, prefer the original dump when it is still available; otherwise
+        # the later folder check reports that a source is needed. Never follow redirects while checking the cache.
+        ensure_plain(dest / 'romfs' / 'romfs.bin')
+        ensure_plain(dest / 'romfs' / 'index.json')
+        dest_source = packed_checkpoint_current(dest / 'romfs', data_record)
+        if dest_source:
+            try:
+                expected_exefs(layout, dest / 'exefs', old['game'])
+            except InstallError as error:
+                if error.id != 'dkb.exefs_invalid':
+                    raise
+                dest_source = False
     if dest_source:
         nup_arg = None
         exefs_arg, romfs_arg = dest / 'exefs', dest / 'romfs'
@@ -725,9 +748,7 @@ class Data(Step):
             if 'loose' in record:
                 return (Path(record['loose']).is_dir() and
                         sha256(ctx.dest / 'romfs' / 'index.json') == record['index_sha256'])
-            image = ctx.dest / 'romfs' / 'romfs.bin'
-            return (image.stat().st_size == record['size'] and image.stat().st_mtime_ns == record['mtime_ns'] and
-                    sha256(ctx.dest / 'romfs' / 'index.json') == record['index_sha256'])
+            return packed_checkpoint_current(ctx.dest / 'romfs', record)
         except (OSError, InstallError, KeyError):
             return False
 
