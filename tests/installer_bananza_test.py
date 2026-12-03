@@ -1456,6 +1456,20 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(code, 0, events)
         self.assertIn('warn.dkb_romfs_short', [e['id'] for e in events if e['type'] == 'warning'])
 
+    def test_switch_to_romfs_in_place_uses_recorded_loose_source(self):
+        self.assertEqual(self.run_install()[0], 0)
+        self.assertTrue((self.dest / 'romfs' / 'romfs.bin').is_file())
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = True
+        self.calls.clear()
+
+        code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertIn('dkb_data', [step for step, _ in self.calls])
+        self.assertFalse((self.dest / 'romfs' / 'romfs.bin').exists())
+        self.assertEqual(b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']['loose'],
+                         str(self.romfs.resolve()))
+
     def test_romfs_in_place_packs_nothing_and_switches_back(self):
         self.options.romfs_in_place = True
         self.assertEqual(self.run_install()[0], 0)

@@ -415,6 +415,7 @@ def preflight(layout, options, dest, temp, rep):
     dest_source = bool(
         old and use_recorded_source and not nup_package and (not nup_arg or source_missing) and
         (not getattr(options, 'verify', False) or source_missing) and
+        not getattr(options, 'romfs_in_place', False) and
         not recorded.get('romfs_in_place') and
         {'key', 'sha256'} <= data_record.keys() and
         (dest / 'exefs').is_dir() and (dest / 'romfs' / 'romfs.bin').is_file() and
