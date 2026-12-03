@@ -1519,6 +1519,92 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertTrue((self.dest/'romfs/romfs.bin').is_file())
         self.assertNotIn('romfs_dir =', (self.dest/'dkb.ini').read_text(encoding='utf-8'))
 
+    def test_ordinary_update_reuses_in_place_romfs_without_rescanning_sources(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        record = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+        self.assertEqual(record['romfs_file_count'], 2)
+        self.assertEqual(record['romfs_index_schema'], b.ROMFS_INDEX_SCHEMA)
+        self.assertEqual(record['sha256'],
+                         json.loads((self.dest/'romfs'/'index.json').read_text(encoding='utf-8'))['romfs_sha256'])
+
+        # The GUI may leave the in-place checkbox checked, or the saved mode is retained when it is unchecked.
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+        self.calls.clear()
+        with patch.object(b, 'inventory', side_effect=AssertionError('ordinary in-place update must not inventory loose RomFS')), \
+                patch.object(b, 'load_loose_manifest', side_effect=AssertionError('current in-place index must not be parsed')):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.dest/'romfs'/'romfs.bin').exists())
+
+    def test_in_place_update_keeps_snapshot_until_sources_are_reselected(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        index = self.dest / 'romfs' / 'index.json'
+        original_index_hash = b.sha256(index)
+        (self.romfs / 'other.bin').write_bytes(b'updated source file')
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+        self.calls.clear()
+
+        with patch.object(b, 'inventory', side_effect=AssertionError('ordinary update must keep the in-place snapshot')):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(b.sha256(index), original_index_hash)
+
+        self.options.exefs, self.options.romfs = self.exefs, self.romfs
+        self.options.romfs_in_place = True
+        with patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
+        manifest = json.loads(index.read_text(encoding='utf-8'))
+        changed = next(entry for entry in manifest['files'] if entry['path'] == 'other.bin')
+        self.assertEqual(changed['sha256'], b.sha256(self.romfs / 'other.bin'))
+
+    def test_existing_in_place_install_migrates_cached_metadata_once(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        state = b.statefile.load(self.dest, b.STATE)
+        record = state['steps']['dkb_data']
+        record.pop('sha256', None)
+        record.pop('romfs_file_count', None)
+        record.pop('romfs_index_schema', None)
+        b.statefile.save(self.dest, state, b.STATE)
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+        self.calls.clear()
+
+        with patch.object(b, 'inventory', side_effect=AssertionError('migration must not scan loose files')), \
+                patch.object(b, 'load_loose_manifest', wraps=b.load_loose_manifest) as parse:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        parse.assert_called_once()
+        migrated = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+        self.assertEqual(migrated['romfs_file_count'], 2)
+        self.assertEqual(migrated['romfs_index_schema'], b.ROMFS_INDEX_SCHEMA)
+        self.assertTrue(migrated['sha256'])
+
+        with patch.object(b, 'inventory', side_effect=AssertionError('migrated snapshot should be reused')), \
+                patch.object(b, 'load_loose_manifest', side_effect=AssertionError('migration must only happen once')):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+
+    def test_verify_hashes_in_place_romfs_source(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+        self.options.verify = True
+
+        with patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
+
     def test_romfs_in_place_refuses_a_packed_folder(self):
         packed = self.root / 'packed input'
         subprocess.run([sys.executable, str(ROOT/'tools/dkb_pack_romfs.py'), '--dir', str(self.romfs),

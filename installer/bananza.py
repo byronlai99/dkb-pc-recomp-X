@@ -221,6 +221,64 @@ def packed_checkpoint_current(folder, record):
         return False
 
 
+def load_loose_manifest(index, source):
+    """Read and validate the saved index for an in-place RomFS; no source files are opened."""
+    manifest = json.loads(index.read_text(encoding='utf-8'))
+    files = manifest.get('files')
+    size = manifest.get('romfs_size')
+    source_hash = manifest.get('romfs_sha256')
+    if (manifest.get('status') != 'pass' or
+            manifest.get('source') != 'loose RomFS folder read in place; each file hashed by the setup' or
+            manifest.get('loose') != str(source) or
+            not isinstance(files, list) or not files or
+            not isinstance(size, int) or isinstance(size, bool) or size < 0 or
+            not isinstance(source_hash, str) or len(source_hash) != 64 or
+            any(ch not in '0123456789abcdef' for ch in source_hash)):
+        raise ValueError('missing or invalid loose RomFS index')
+    previous, paths = -1, set()
+    for entry in files:
+        if not isinstance(entry, dict):
+            raise ValueError('invalid loose RomFS entry')
+        name, offset, length, file_hash = (entry.get('path'), entry.get('offset'),
+                                            entry.get('size'), entry.get('sha256'))
+        path = Path(name) if isinstance(name, str) else Path()
+        if (not isinstance(name, str) or not name or path.is_absolute() or path.drive or '..' in path.parts or
+                chr(92) in name or chr(0) in name or name in paths or
+                not isinstance(offset, int) or isinstance(offset, bool) or offset < 0 or offset < previous or
+                not isinstance(length, int) or isinstance(length, bool) or length < 0 or offset + length > size or
+                not isinstance(file_hash, str) or len(file_hash) != 64 or
+                any(ch not in '0123456789abcdef' for ch in file_hash)):
+            raise ValueError('invalid loose RomFS file range or path')
+        paths.add(name)
+        previous = offset + length
+    return manifest
+
+
+def loose_checkpoint_current(folder, source, record):
+    """Return the cached loose RomFS count/hash after cheap checkpoint checks; migrate old records once."""
+    try:
+        source = Path(source).resolve()
+        loose = Path(record['loose']).resolve()
+        if loose != source or not loose.is_dir():
+            return None
+        index = folder / 'index.json'
+        ensure_plain(index)
+        if not index.is_file() or sha256(index) != record['index_sha256']:
+            return None
+        count = record.get('romfs_file_count')
+        source_hash = record.get('sha256')
+        valid_hash = (isinstance(source_hash, str) and len(source_hash) == 64 and
+                      all(ch in '0123456789abcdef' for ch in source_hash))
+        if (record.get('romfs_index_schema') != ROMFS_INDEX_SCHEMA or
+                not isinstance(count, int) or isinstance(count, bool) or count < 1 or not valid_hash):
+            manifest = load_loose_manifest(index, source)
+            count, source_hash = len(manifest['files']), manifest['romfs_sha256']
+            record.update(sha256=source_hash, romfs_file_count=count, romfs_index_schema=ROMFS_INDEX_SCHEMA)
+        return count, source_hash
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
 def expected_exefs(layout, exefs, game=GAME):
     expected = json.loads((layout.tools / 'data' / f'expected-{game}.json').read_text(encoding='utf-8'))
     hashes = expected['exefs_sha256']
@@ -461,6 +519,22 @@ def preflight(layout, options, dest, temp, rep):
                 # The version's expected file count changed since this snapshot was made. Recheck the still-present
                 # source rather than failing against a stale installed copy.
                 dest_source = dest_source_cached = False
+    # In-place RomFS has no packed image to checkpoint. Its saved index already records every path, size and hash;
+    # compare that small checkpoint and the recorded source path instead of inventorying the 70k loose files again.
+    # Explicitly reselecting either source or --verify opts back into a full source inventory.
+    dest_in_place_cached = False
+    if (old and use_recorded_source and not nup_arg and not nup_package and not source_missing and
+            not getattr(options, 'verify', False) and recorded.get('romfs_in_place') and
+            exefs_arg and romfs_arg):
+        ensure_plain((dest / 'romfs').absolute())
+        checkpoint = loose_checkpoint_current(dest / 'romfs', romfs_arg, data_record)
+        if checkpoint:
+            cached_count, cached_hash = checkpoint
+            if not romfs_count_incomplete(layout, old['game'], cached_count):
+                data_record.update(sha256=cached_hash, romfs_file_count=cached_count,
+                                   romfs_index_schema=ROMFS_INDEX_SCHEMA)
+                dest_in_place_cached = True
+
     if dest_source:
         nup_arg = None
         exefs_arg, romfs_arg = dest / 'exefs', dest / 'romfs'
@@ -556,10 +630,19 @@ def preflight(layout, options, dest, temp, rep):
         romfs_id = None if dest_source_cached else digest(manifest)
         romfs_size = 0 if dest_source else manifest['romfs_size']   # verified where it is: nothing is copied
     else:
-        files = files if nup_arg else inventory(romfs, rep)
-        check_romfs_count(layout, game, len(files), ', '.join(map(str, nup_arg)) if nup_arg else romfs, rep)
-        romfs_id = digest(files)
-        romfs_size = 0 if in_place else sum(e['size'] + 15 for e in files)   # in place: nothing copied or packed
+        if dest_in_place_cached:
+            # The source folder is still the game's live RomFS. Its last validated file list/hash is in the install
+            # checkpoint; ordinary updates reuse it without walking or hashing the source tree.
+            files = None
+            count = data_record['romfs_file_count']
+            check_romfs_count(layout, game, count, romfs, rep)
+            romfs_id = data_record['sha256']
+            romfs_size = 0
+        else:
+            files = files if nup_arg else inventory(romfs, rep)
+            check_romfs_count(layout, game, len(files), ', '.join(map(str, nup_arg)) if nup_arg else romfs, rep)
+            romfs_id = digest(files)
+            romfs_size = 0 if in_place else sum(e['size'] + 15 for e in files)   # in place: nothing copied or packed
     missing = [p for p in (layout.clang, layout.ninja, layout.recomp / 'gen.py',
                            layout.recomp / f'patches-{game}.txt', layout.tools / 'dkb_pack_romfs.py',
                            *([layout.tools / 'extract_nup.py'] if nup_arg else []),
@@ -608,6 +691,7 @@ def preflight(layout, options, dest, temp, rep):
                 romfs_id=romfs_id, romfs_size=romfs_size, aoc_source_sha256=aoc_source_sha256,
                 owner=owner, translator=translator, identity=identity,
                 dotnet=dotnet, packed=packed, in_place=in_place, dest_source=dest_source,
+                dest_in_place_cached=dest_in_place_cached,
                 pipeline=digest(*(sha256(Path(__file__).with_name(n)) for n in ('bananza.py', 'runner.py', 'state.py'))))
 
 
@@ -774,8 +858,8 @@ class Data(Step):
     id = 'dkb_data'
 
     def key(self, ctx):
-        if ctx.info['dest_source']:
-            # Keep the checkpoint for data already in the install folder, so moving the source does not rebuild it.
+        if ctx.info['dest_source'] or ctx.info['dest_in_place_cached']:
+            # Keep the checkpoint for installed data (or the recorded live source) on ordinary updates.
             return ctx.state['steps']['dkb_data']['key']
         parts = [ctx.info['hashes'], ctx.info['romfs_id'], ctx.info['pipeline'],
                  sha256(ctx.layout.tools / 'dkb_pack_romfs.py')]
@@ -795,7 +879,9 @@ class Data(Step):
         try:
             expected_exefs(ctx.layout, ctx.dest / 'exefs', ctx.info['game'])
             if 'loose' in record:
-                return (Path(record['loose']).is_dir() and
+                loose = Path(record['loose'])
+                source = Path(ctx.info['sources']['romfs'])
+                return (loose.resolve() == source.resolve() and loose.is_dir() and
                         sha256(ctx.dest / 'romfs' / 'index.json') == record['index_sha256'])
             return packed_checkpoint_current(ctx.dest / 'romfs', record)
         except (OSError, InstallError, KeyError):
@@ -803,7 +889,15 @@ class Data(Step):
 
     def verify(self, ctx, record):
         if 'loose' in record:
-            return self.current(ctx, record)
+            try:
+                # --verify hashes the live loose source; the ordinary path deliberately trusts its saved snapshot.
+                files = ctx.info['files']
+                if files is None:
+                    files = inventory(Path(record['loose']), ctx.reporter)
+                return (self.current(ctx, record) and digest(files) == record.get('sha256') and
+                        len(files) == record.get('romfs_file_count'))
+            except (InstallError, OSError, TypeError):
+                return False
         try:
             manifest = pack_manifest(ctx.dest / 'romfs')
             return (manifest['romfs_sha256'] == record['sha256'] and
@@ -914,7 +1008,9 @@ class Data(Step):
         ensure_plain(ctx.dest / 'romfs' / 'romfs.bin')
         (ctx.dest / 'romfs' / 'romfs.bin').unlink(missing_ok=True)
         set_romfs_dir(ctx, str(romfs))
-        return {'loose': str(romfs), 'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json')}
+        return {'loose': str(romfs), 'sha256': ctx.info['romfs_id'],
+                'romfs_file_count': len(ctx.info['files']), 'romfs_index_schema': ROMFS_INDEX_SCHEMA,
+                'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json')}
 
 
 def set_romfs_dir(ctx, folder):
