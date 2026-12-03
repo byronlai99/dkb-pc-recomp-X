@@ -406,19 +406,24 @@ def preflight(layout, options, dest, temp, rep):
         {'key', 'sha256', 'size', 'mtime_ns', 'index_sha256'} <= data_record.keys() and
         (dest / 'exefs').is_dir() and (dest / 'romfs' / 'romfs.bin').is_file() and
         (dest / 'romfs' / 'index.json').is_file())
+    dest_source_cached = False
     if dest_source:
-        # If the installed checkpoint has changed, prefer the original dump when it is still available; otherwise
-        # the later folder check reports that a source is needed. Never follow redirects while checking the cache.
+        # Reuse the installed snapshot only while its cheap checkpoint matches. If the original source is gone,
+        # retain the install-folder path and perform the full integrity checks below instead of losing the last copy.
         ensure_plain(dest / 'romfs' / 'romfs.bin')
         ensure_plain(dest / 'romfs' / 'index.json')
-        dest_source = packed_checkpoint_current(dest / 'romfs', data_record)
-        if dest_source:
+        dest_source_cached = packed_checkpoint_current(dest / 'romfs', data_record)
+        if not dest_source_cached and not source_missing:
+            dest_source = False
+        if dest_source_cached:
             try:
                 expected_exefs(layout, dest / 'exefs', old['game'])
             except InstallError as error:
                 if error.id != 'dkb.exefs_invalid':
                     raise
-                dest_source = False
+                if source_missing:
+                    raise
+                dest_source = dest_source_cached = False
     if dest_source:
         nup_arg = None
         exefs_arg, romfs_arg = dest / 'exefs', dest / 'romfs'
@@ -502,10 +507,10 @@ def preflight(layout, options, dest, temp, rep):
         # A recorded install is checked against its size, mtime and index fingerprint by Data.current(); do not
         # hash the entire multi-gigabyte image again on every ordinary update. Explicit sources and --verify retain
         # the full image checksum check.
-        manifest = pack_manifest(romfs, verify_image=not dest_source)
+        manifest = pack_manifest(romfs, verify_image=not dest_source_cached)
         check_romfs_count(layout, game, len(manifest['files']), romfs, rep)
         files = None
-        romfs_id = None if dest_source else digest(manifest)
+        romfs_id = None if dest_source_cached else digest(manifest)
         romfs_size = 0 if dest_source else manifest['romfs_size']   # verified where it is: nothing is copied
     else:
         files = files if nup_arg else inventory(romfs, rep)
