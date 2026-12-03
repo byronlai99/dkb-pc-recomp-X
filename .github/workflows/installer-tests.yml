@@ -6,7 +6,7 @@ name: Installer tests (Linux)
 
 on:
   push:
-    branches: [bananza, main]
+    branches: [bananza, main, 'perf/**']
   pull_request:
   workflow_dispatch:
 
