@@ -152,7 +152,7 @@ def inventory(root, reporter):
 
 
 ROMFS_SHORT_OK = 0.01   # check_romfs_count: the share of a version's RomFS files a dump may lack and still install
-ROMFS_INDEX_SCHEMA = 1  # bump when pack_manifest's accepted index format or validation rules change
+ROMFS_INDEX_SCHEMA = 1  # bump when pack_manifest/load_loose_manifest's accepted index format or rules change
 
 
 def romfs_count_incomplete(layout, game, count):
@@ -925,6 +925,13 @@ class Data(Step):
             for name in ctx.info['hashes']:
                 copy_file(exefs / name, stage / 'exefs' / name)
             romfs = Path(sources['romfs'])
+        if ctx.info['in_place'] and ctx.info['files'] is None:
+            # The loose checkpoint changed after preflight. Revalidate the source before writing a replacement index.
+            ctx.info['files'] = inventory(romfs, ctx.reporter)
+            check_romfs_count(ctx.layout, ctx.info['game'], len(ctx.info['files']), romfs, ctx.reporter)
+            ctx.info['romfs_id'] = digest(ctx.info['files'])
+            ctx.info['dest_in_place_cached'] = False
+            ctx.keys[self.id] = self.key(ctx)
         expected_exefs(ctx.layout, stage / 'exefs', ctx.info['game'])
         if ctx.info['in_place']:
             return self.in_place(ctx, stage, romfs)

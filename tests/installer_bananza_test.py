@@ -1530,14 +1530,15 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
 
         # The GUI may leave the in-place checkbox checked, or the saved mode is retained when it is unchecked.
         self.options.exefs = self.options.romfs = None
-        self.options.romfs_in_place = False
         self.calls.clear()
-        with patch.object(b, 'inventory', side_effect=AssertionError('ordinary in-place update must not inventory loose RomFS')), \
-                patch.object(b, 'load_loose_manifest', side_effect=AssertionError('current in-place index must not be parsed')):
-            code, events = self.run_install()
-        self.assertEqual(code, 0, events)
-        self.assertEqual(self.calls, [])
-        self.assertFalse((self.dest/'romfs'/'romfs.bin').exists())
+        for enabled in (True, False):
+            self.options.romfs_in_place = enabled
+            with patch.object(b, 'inventory', side_effect=AssertionError('ordinary in-place update must not inventory loose RomFS')), \
+                    patch.object(b, 'load_loose_manifest', side_effect=AssertionError('current in-place index must not be parsed')):
+                code, events = self.run_install()
+            self.assertEqual(code, 0, events)
+            self.assertEqual(self.calls, [])
+            self.assertFalse((self.dest/'romfs'/'romfs.bin').exists())
 
     def test_in_place_update_keeps_snapshot_until_sources_are_reselected(self):
         self.options.romfs_in_place = True
@@ -1601,6 +1602,23 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.options.verify = True
 
         with patch.object(b, 'inventory', wraps=b.inventory) as scan:
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        scan.assert_called_once()
+
+    def test_in_place_checkpoint_invalidated_after_preflight_rebuilds_safely(self):
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        self.options.exefs = self.options.romfs = None
+        self.options.romfs_in_place = False
+        original_current = b.Data.current
+
+        def stale_current(step, ctx, record):
+            if 'loose' in record:
+                return False
+            return original_current(step, ctx, record)
+
+        with patch.object(b.Data, 'current', stale_current), patch.object(b, 'inventory', wraps=b.inventory) as scan:
             code, events = self.run_install()
         self.assertEqual(code, 0, events)
         scan.assert_called_once()
