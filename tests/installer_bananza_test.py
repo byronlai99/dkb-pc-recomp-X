@@ -93,7 +93,7 @@ for size in a[a.index('--presets')+1:]:
     for suffix in ('', '-hud-edges'):
         folder=out/('romfs-patches-'+size+suffix); folder.mkdir(parents=True)
         raw=('synthetic '+size+suffix).encode(); (folder/'resource.bin').write_bytes(raw)
-        (folder/'manifest.tsv').write_text('resource.bin\\t%d\\t%s\\t%s\n' %
+        (folder/'manifest.tsv').write_text('resource.bin\\t%d\\t%s\\t%s\\n' %
                                           (len(raw), hashlib.sha256(raw).hexdigest(), '0'*64))
 ''')
         (self.root / 'tools/dkb_ps_prompts.py').write_text('''
@@ -103,7 +103,7 @@ assert out.is_relative_to(pathlib.Path(a[a.index('--installer-workspace')+1])/'b
 opt=next(opt for opt in ('--xbox-keys', '--keys', '--layout', '--keyboard') if opt in a)
 assert opt == '--keyboard' or a[a.index(opt)+1] in ('xbox','nintendo','senw','eswn','ABXY','ABYX','BAXY','BAYX')
 out.mkdir(parents=True); raw=('synthetic '+a[a.index(opt)+1]).encode(); (out/'resource.bin').write_bytes(raw)
-(out/'manifest.tsv').write_text('resource.bin\\t%d\\t%s\\t%s\n' % (len(raw), hashlib.sha256(raw).hexdigest(), '0'*64))
+(out/'manifest.tsv').write_text('resource.bin\\t%d\\t%s\\t%s\\n' % (len(raw), hashlib.sha256(raw).hexdigest(), '0'*64))
 ''')
         (self.root / 'tools/romfs_index.py').write_text('# synthetic fixture')
         (self.root / 'recomp/gen.py').write_text('''
