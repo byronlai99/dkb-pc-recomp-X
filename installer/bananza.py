@@ -1929,7 +1929,15 @@ def main(options):
             try:
                 done.write_text(layout.release + '\n', encoding='utf-8')
             except OSError as e:
-                rep.error('internal', {'exception': type(e).__name__, 'detail': str(e)})
+                # write_text may create or truncate the marker before the write/flush fails. Remove any partial file:
+                # RecompLauncher treats the marker's existence as success, regardless of its contents.
+                try:
+                    done.unlink(missing_ok=True)
+                except OSError as cleanup:
+                    detail = f'{e}; could not remove partial completion marker: {cleanup}'
+                else:
+                    detail = str(e)
+                rep.error('internal', {'exception': type(e).__name__, 'detail': detail})
                 result = 'failed'
     rep.emit('end', result=result, seconds=round(time.monotonic() - started, 1))
     rep.close()
