@@ -1896,6 +1896,34 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(self.run_install()[0], 0)
         self.assertFalse(marker.exists())
 
+    def test_launcher_recovers_when_done_marker_write_fails(self):
+        self.options.prepare = True
+        marker = self.dest / b.PREPARE_DONE
+        original_write_text = Path.write_text
+
+        def fail_marker_write(path, data, *args, **kwargs):
+            if path.resolve() == marker.resolve():
+                raise OSError('simulated PREPARE_DONE write failure')
+            return original_write_text(path, data, *args, **kwargs)
+
+        # The build and its install state finish, but RecompLauncher must not see a done marker.
+        with patch.object(Path, 'write_text', new=fail_marker_write):
+            code, lines = self.run_install()
+        self.assertEqual(code, 1, lines)
+        self.assertIn('simulated PREPARE_DONE write failure', '\\n'.join(lines))
+        self.assertFalse(marker.exists())
+        self.assertTrue((self.dest / ('dkb' + b.EXE)).is_file())
+        state = b.statefile.load(self.dest, b.STATE)
+        self.assertEqual(state['release'], self.layout.release)
+
+        # A later run must resume the completed install, write the marker, and report success.
+        self.calls.clear()
+        code, lines = self.run_install()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(marker.read_text(encoding='utf-8'), self.layout.release + '\\n')
+        self.assertTrue(lines[-1].startswith('progress 1.000 '), lines)
+        self.assertEqual(self.calls, [])
+
     def test_launcher_done_marker_goes_when_a_rerun_stops_on_a_wrong_input(self):
         # 0.5.8 built and wrote the marker; the launcher installs 0.5.9 and runs the step again without the copy (it is
         # gone) but with a newly picked DLC file, which needs the copy: the run stops before preflight passes, and the
