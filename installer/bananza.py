@@ -158,7 +158,10 @@ def inventory(root, reporter):
 
 ROMFS_SHORT_OK = 0.01   # check_romfs_count: the share of a version's RomFS files a dump may lack and still install
 ROMFS_INDEX_SCHEMA = 1  # bump when pack_manifest/load_loose_manifest's accepted index format or rules change
-ROMFS_DATA_FORMAT_VERSION = 1  # bump when the Data step's saved output/checkpoint format changes
+# This fingerprint describes Data's persisted output, not the installer implementation: ordinary releases can
+# change installer files without changing the saved RomFS output. Bump the version manually whenever Data's
+# output/checkpoint format or its interpretation changes.
+ROMFS_DATA_FORMAT_VERSION = 1
 
 
 def romfs_count_limits(layout, game):
@@ -286,10 +289,24 @@ def loose_checkpoint_current(folder, source, record):
 
         # The runtime uses the saved index to open loose files. Check every indexed path exactly as it will be
         # consumed: it must still be a regular file of the recorded size. Do not hash the file contents here.
+        # ensure_plain(source) already checked the source root and its ancestors. Check each nested directory once,
+        # then each file itself; ensure_plain(path) for every file would repeatedly walk the same parent directories.
         manifest = load_loose_manifest(index, source)
+        checked_dirs = set()
         for entry in manifest['files']:
-            path = source / entry['path']
-            ensure_plain(path)
+            relative = Path(entry['path'])
+            parent_parts = relative.parts[:-1]
+            for depth in range(1, len(parent_parts) + 1):
+                key = parent_parts[:depth]
+                if key not in checked_dirs:
+                    directory = source.joinpath(*key)
+                    if linked(directory):
+                        raise InstallError('dkb.path_link', path=str(directory))
+                    checked_dirs.add(key)
+
+            path = source / relative
+            if linked(path):
+                raise InstallError('dkb.path_link', path=str(path))
             info = path.stat()
             if not stat.S_ISREG(info.st_mode) or info.st_size != entry['size']:
                 return None
@@ -518,7 +535,7 @@ def preflight(layout, options, dest, temp, rep):
     data_record = old.get('steps', {}).get('dkb_data', {}) if old else {}
     pipeline = digest(*(sha256(Path(__file__).with_name(n)) for n in ('bananza.py', 'runner.py', 'state.py')))
     packer = layout.tools / 'dkb_pack_romfs.py'
-    romfs_data_format = (digest(ROMFS_DATA_FORMAT_VERSION, pipeline, sha256(packer))
+    romfs_data_format = (digest(ROMFS_DATA_FORMAT_VERSION, ROMFS_INDEX_SCHEMA, sha256(packer))
                          if packer.is_file() else None)
     data_format_current = (romfs_data_format is not None and
                            data_record.get('romfs_data_format') == romfs_data_format)

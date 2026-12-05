@@ -1459,6 +1459,23 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
             self.assertEqual(self.calls, [])
             self.assertFalse((self.dest/'romfs'/'romfs.bin').exists())
 
+    def test_loose_checkpoint_checks_each_parent_directory_once(self):
+        # Two files under the same nested folder must share one directory-link check.
+        (self.romfs / 'folder' / 'second.bin').write_bytes(b'another nested resource')
+        self.options.romfs_in_place = True
+        self.assertEqual(self.run_install()[0], 0)
+        record = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
+
+        with patch.object(b, 'linked', wraps=b.linked) as link_check:
+            checkpoint = b.loose_checkpoint_current(self.dest / 'romfs', self.romfs, record)
+
+        self.assertIsNotNone(checkpoint)
+        checked = [Path(call.args[0]) for call in link_check.call_args_list]
+        self.assertEqual(checked.count(self.romfs / 'folder'), 1)
+        self.assertEqual(checked.count(self.romfs / 'folder' / 'café.bin'), 1)
+        self.assertEqual(checked.count(self.romfs / 'folder' / 'second.bin'), 1)
+        self.assertEqual(checked.count(self.romfs / 'other.bin'), 1)
+
     def test_release_update_reuses_packed_romfs_checkpoint_without_full_hash(self):
         self.assertEqual(self.run_install()[0], 0)
         self.layout = b.replace(self.layout, release='test-update')
@@ -1545,13 +1562,15 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         new_record = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
         self.assertNotEqual(new_record['romfs_data_format'], old_record['romfs_data_format'])
 
-    def test_installer_pipeline_change_invalidates_cached_in_place_data_key(self):
+    def test_release_update_reuses_cached_in_place_data_when_installer_pipeline_changes(self):
         self.options.romfs_in_place = True
         self.assertEqual(self.run_install()[0], 0)
         old_record = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
         self.options.exefs = self.options.romfs = None
         self.options.romfs_in_place = False
+        self.layout = b.replace(self.layout, release='test-update')
 
+        # Simulate a release that changes bananza.py while keeping the Data output format and packer unchanged.
         original_sha256 = b.sha256
         changed_file = Path(b.__file__).resolve()
 
@@ -1560,15 +1579,21 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
                 return 'f' * 64
             return original_sha256(path)
 
+        self.assertNotEqual(changed_pipeline_hash(changed_file), original_sha256(changed_file))
         data_runs, data_spy = self.track_data_runs()
-        with patch.object(b, 'sha256', side_effect=changed_pipeline_hash), \
-                patch.object(b, 'inventory', wraps=b.inventory) as scan, data_spy:
+        with (
+            patch.object(b, 'sha256', side_effect=changed_pipeline_hash),
+            patch.object(b, 'inventory', side_effect=AssertionError(
+                'release update with a valid in-place checkpoint must not inventory loose RomFS')),
+            data_spy
+        ):
             code, events = self.run_install()
         self.assertEqual(code, 0, events)
-        scan.assert_called_once()
-        self.assertEqual(data_runs, ['dkb_data'])
+        self.assertEqual(data_runs, [])
         new_record = b.statefile.load(self.dest, b.STATE)['steps']['dkb_data']
-        self.assertNotEqual(new_record['romfs_data_format'], old_record['romfs_data_format'])
+        self.assertEqual(new_record['romfs_data_format'], old_record['romfs_data_format'])
+        self.assertEqual(new_record['key'], old_record['key'])
+        self.assertEqual(b.statefile.load(self.dest, b.STATE)['release'], 'test-update')
 
     def test_in_place_update_keeps_snapshot_until_sources_are_reselected(self):
         self.options.romfs_in_place = True
