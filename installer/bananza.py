@@ -112,7 +112,8 @@ def plain_tree(root):
 
 def plain_destination(dest, dlls=()):
     # profile/ and caches belong to the player and are never traversed or written by setup.
-    files = (STATE, STATE + '.tmp', DEST_OWNER, DEST_OWNER + '.tmp', SAVES_OWNER, '.dkb-setup.lock', PREPARE_DONE,
+    files = (STATE, STATE + '.tmp', DEST_OWNER, DEST_OWNER + '.tmp', SAVES_OWNER, '.dkb-setup.lock',
+             PREPARE_DONE, PREPARE_DONE + '.tmp',
              'dkb.ini', 'dkb.ini.tmp', 'totk.ini',
              'totk.ini.tmp', 'romfs-index.bin', 'seed-nvn2.bin', 'dkb' + EXE, 'dkb_xlate' + EXE, 'dkb_xlate.id', *(p.name for p in dlls))
     for name in ('exefs', 'romfs', *WIDE_FOLDERS, *PROMPT_ARGS, *XBOX_PROMPT_ARGS, KEYBOARD_FOLDER,
@@ -1849,8 +1850,11 @@ def main(options):
             # layout, the state file) must not leave the marker of an older build, or RecompLauncher counts the game
             # as set up and Play starts that build. cli.main removes it too, for a command line it refuses.
             done = dest / PREPARE_DONE
+            done_tmp = done.with_name(done.name + '.tmp')
             ensure_plain(done)
+            ensure_plain(done_tmp)
             done.unlink(missing_ok=True)
+            done_tmp.unlink(missing_ok=True)
         previous = statefile.load(dest, STATE)
         options = copy.copy(options)
         found = layouts.find(options.root)
@@ -1926,15 +1930,17 @@ def main(options):
     if result == 'ok':
         unpack_mod_zips(dest, rep)
         if done is not None:
+            marker_tmp = done.with_name(done.name + '.tmp')
             try:
-                done.write_text(layout.release + '\n', encoding='utf-8')
+                # Publish the completion marker atomically. The launcher checks existence, so it must never see a
+                # partially written marker if writing or replacing the temporary file fails.
+                marker_tmp.write_text(layout.release + '\n', encoding='utf-8')
+                os.replace(marker_tmp, done)
             except OSError as e:
-                # write_text may create or truncate the marker before the write/flush fails. Remove any partial file:
-                # RecompLauncher treats the marker's existence as success, regardless of its contents.
                 try:
-                    done.unlink(missing_ok=True)
+                    marker_tmp.unlink(missing_ok=True)
                 except OSError as cleanup:
-                    detail = f'{e}; could not remove partial completion marker: {cleanup}'
+                    detail = f'{e}; could not remove temporary completion marker: {cleanup}'
                 else:
                     detail = str(e)
                 rep.error('internal', {'exception': type(e).__name__, 'detail': detail})
