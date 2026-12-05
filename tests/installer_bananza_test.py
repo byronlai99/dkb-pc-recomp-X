@@ -1903,6 +1903,8 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
 
         def fail_marker_write(path, data, *args, **kwargs):
             if path.resolve() == marker.resolve():
+                # Model a disk-full/flush failure after the marker was created and partially written.
+                original_write_text(path, data[:max(1, len(data) // 2)], *args, **kwargs)
                 raise OSError('simulated PREPARE_DONE write failure')
             return original_write_text(path, data, *args, **kwargs)
 
