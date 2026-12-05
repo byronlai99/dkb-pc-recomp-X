@@ -1899,11 +1899,12 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
     def test_launcher_recovers_when_done_marker_write_fails(self):
         self.options.prepare = True
         marker = self.dest / b.PREPARE_DONE
+        marker_tmp = marker.with_name(marker.name + '.tmp')
         original_write_text = Path.write_text
 
         def fail_marker_write(path, data, *args, **kwargs):
-            if path.resolve() == marker.resolve():
-                # Model a disk-full/flush failure after the marker was created and partially written.
+            if path.resolve() == marker_tmp.resolve():
+                # Model a disk-full/flush failure after the temporary marker was created and partially written.
                 original_write_text(path, data[:max(1, len(data) // 2)], *args, **kwargs)
                 raise OSError('simulated PREPARE_DONE write failure')
             return original_write_text(path, data, *args, **kwargs)
@@ -1914,6 +1915,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(code, 1, lines)
         self.assertIn('simulated PREPARE_DONE write failure', '\n'.join(lines))
         self.assertFalse(marker.exists())
+        self.assertFalse(marker_tmp.exists())
         self.assertTrue((self.dest / ('dkb' + b.EXE)).is_file())
         state = b.statefile.load(self.dest, b.STATE)
         self.assertEqual(state['release'], self.layout.release)
@@ -1923,6 +1925,35 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         code, lines = self.run_install()
         self.assertEqual(code, 0, lines)
         self.assertEqual(marker.read_text(encoding='utf-8'), self.layout.release + '\n')
+        self.assertFalse(marker_tmp.exists())
+        self.assertTrue(lines[-1].startswith('progress 1.000 '), lines)
+        self.assertEqual(self.calls, [])
+
+    def test_launcher_recovers_when_done_marker_publish_fails(self):
+        self.options.prepare = True
+        marker = self.dest / b.PREPARE_DONE
+        marker_tmp = marker.with_name(marker.name + '.tmp')
+        original_replace = b.os.replace
+
+        def fail_marker_replace(source, target, *args, **kwargs):
+            if Path(target).resolve() == marker.resolve():
+                self.assertEqual(Path(source).read_text(encoding='utf-8'), self.layout.release + '\n')
+                raise OSError('simulated PREPARE_DONE publish failure')
+            return original_replace(source, target, *args, **kwargs)
+
+        # A complete temporary file is not enough: only the atomic replace publishes the launcher's marker.
+        with patch.object(b.os, 'replace', new=fail_marker_replace):
+            code, lines = self.run_install()
+        self.assertEqual(code, 1, lines)
+        self.assertIn('simulated PREPARE_DONE publish failure', '\n'.join(lines))
+        self.assertFalse(marker.exists())
+        self.assertFalse(marker_tmp.exists())
+
+        self.calls.clear()
+        code, lines = self.run_install()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(marker.read_text(encoding='utf-8'), self.layout.release + '\n')
+        self.assertFalse(marker_tmp.exists())
         self.assertTrue(lines[-1].startswith('progress 1.000 '), lines)
         self.assertEqual(self.calls, [])
 
