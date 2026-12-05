@@ -93,7 +93,7 @@ for size in a[a.index('--presets')+1:]:
     for suffix in ('', '-hud-edges'):
         folder=out/('romfs-patches-'+size+suffix); folder.mkdir(parents=True)
         raw=('synthetic '+size+suffix).encode(); (folder/'resource.bin').write_bytes(raw)
-        (folder/'manifest.tsv').write_text('resource.bin\\t%d\\t%s\\t%s\\n' %
+        (folder/'manifest.tsv').write_text('resource.bin\\t%d\\t%s\\t%s\n' %
                                           (len(raw), hashlib.sha256(raw).hexdigest(), '0'*64))
 ''')
         (self.root / 'tools/dkb_ps_prompts.py').write_text('''
@@ -103,7 +103,7 @@ assert out.is_relative_to(pathlib.Path(a[a.index('--installer-workspace')+1])/'b
 opt=next(opt for opt in ('--xbox-keys', '--keys', '--layout', '--keyboard') if opt in a)
 assert opt == '--keyboard' or a[a.index(opt)+1] in ('xbox','nintendo','senw','eswn','ABXY','ABYX','BAXY','BAYX')
 out.mkdir(parents=True); raw=('synthetic '+a[a.index(opt)+1]).encode(); (out/'resource.bin').write_bytes(raw)
-(out/'manifest.tsv').write_text('resource.bin\\t%d\\t%s\\t%s\\n' % (len(raw), hashlib.sha256(raw).hexdigest(), '0'*64))
+(out/'manifest.tsv').write_text('resource.bin\\t%d\\t%s\\t%s\n' % (len(raw), hashlib.sha256(raw).hexdigest(), '0'*64))
 ''')
         (self.root / 'tools/romfs_index.py').write_text('# synthetic fixture')
         (self.root / 'recomp/gen.py').write_text('''
@@ -1910,7 +1910,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         with patch.object(Path, 'write_text', new=fail_marker_write):
             code, lines = self.run_install()
         self.assertEqual(code, 1, lines)
-        self.assertIn('simulated PREPARE_DONE write failure', '\\n'.join(lines))
+        self.assertIn('simulated PREPARE_DONE write failure', '\n'.join(lines))
         self.assertFalse(marker.exists())
         self.assertTrue((self.dest / ('dkb' + b.EXE)).is_file())
         state = b.statefile.load(self.dest, b.STATE)
@@ -1920,7 +1920,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.calls.clear()
         code, lines = self.run_install()
         self.assertEqual(code, 0, lines)
-        self.assertEqual(marker.read_text(encoding='utf-8'), self.layout.release + '\\n')
+        self.assertEqual(marker.read_text(encoding='utf-8'), self.layout.release + '\n')
         self.assertTrue(lines[-1].startswith('progress 1.000 '), lines)
         self.assertEqual(self.calls, [])
 
@@ -2259,7 +2259,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
 import json, os, pathlib, sys
 a=sys.argv; out=pathlib.Path(a[a.index('--out')+1]); out.mkdir(parents=True)
 (out/('dkb_xlate.exe' if sys.platform=='win32' else 'dkb_xlate')).write_bytes(b'synthetic translator')
-(out/'dkb_xlate.id').write_text('synthetic-translator-id\\n')
+(out/'dkb_xlate.id').write_text('synthetic-translator-id\n')
 (out/'child-environment.json').write_text(json.dumps(dict(os.environ)))
 ''')
         self.temp.mkdir()
