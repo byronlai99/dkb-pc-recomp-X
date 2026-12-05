@@ -2261,7 +2261,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
 import json, os, pathlib, sys
 a=sys.argv; out=pathlib.Path(a[a.index('--out')+1]); out.mkdir(parents=True)
 (out/('dkb_xlate.exe' if sys.platform=='win32' else 'dkb_xlate')).write_bytes(b'synthetic translator')
-(out/'dkb_xlate.id').write_text('synthetic-translator-id\n')
+(out/'dkb_xlate.id').write_text('synthetic-translator-id\\n')
 (out/'child-environment.json').write_text(json.dumps(dict(os.environ)))
 ''')
         self.temp.mkdir()
