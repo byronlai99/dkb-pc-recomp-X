@@ -1,0 +1,40 @@
+name: DKB setup Win only
+
+# Build only the Windows setup package. The artifact contains the portable setup zip,
+# DKB-Launcher.exe and dkb-release.txt. Linux, macOS, AppImage and GitHub Release
+# publishing are intentionally handled by the full dkb-release.yml workflow.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # make_release.py stamps the commit into the version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v5   # make_release.py installs the installer's wheels with uv
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: python tools/check_content.py
+      - run: python tools/build_xlate.py
+      - run: python tools/make_release.py --game dkb --zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DKB-Setup-windows-only
+          path: |
+            build/release/DKB-Setup-*-windows.zip
+            build/release/DKB-Launcher.exe
+            build/release/dkb-release.txt
+          if-no-files-found: error
