@@ -18,6 +18,7 @@
 #include "input.h"
 #include "input_libusb.h"
 #include "input_map.h"
+#include "recomp_host_menu_shortcut.h"
 #include "input_script.h"
 #include "input_wsys.h"
 #include "nvn_api.h"
@@ -50,6 +51,7 @@ static unsigned pad_device_seen;
 static InputHoldGate pad_fullscreen_gate;
 static int pad_fullscreen_pending;   // taken under lock; fullscreen request is posted after unlocking
 static int pad_dropped;              // the open gamepad's inputs count for nothing at the moment (pad_background = 0)
+static RecompHostMenuShortcut guide_menu_shortcut;
 static int pad_bg_latch, pad2_bg_latch;   // input_background_gate's state for player 1's and player 2's gamepads
 static void start(void);
 static int pad_switch;               // the open gamepad is a Switch Pro Controller or Joy-Con (HD rumble packets)
@@ -1102,13 +1104,19 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
     if (!state) start();
     if (state > 0) {
         binds_refresh();
-        if (state == 1) {
-            pad_read(&b, sl, sr);
-            // The guide button (Xbox, PS) opens or closes the menu on its press edge and is no game input (TotK Recomp #826).
-            int g = cfg_bool("DKB_PAD_SHORTCUTS") && !pad_dropped && pad && SDL_GamepadConnected(pad) && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_GUIDE);
-            guide_toggle = g && !guide_held;
-            guide_held = g;
+        if (state == 1) pad_read(&b, sl, sr);
+
+        // SDL normalizes Xbox Guide and PlayStation Home to one button. The reusable state machine
+        // tracks raw button state even while disabled/suppressed, and only fires on a fresh press.
+        SDL_JoystickID guide_device = 0;
+        int guide_down = 0;
+        if (state == 1 && pad && SDL_GamepadConnected(pad)) {
+            guide_device = SDL_GetGamepadID(pad);
+            guide_down = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_GUIDE);
         }
+        guide_toggle = recomp_host_menu_shortcut_poll(
+            &guide_menu_shortcut, (uint64_t)(uint32_t)guide_device, guide_down,
+            cfg_bool("DKB_PAD_SHORTCUTS"), pad_dropped);
         if (ikb_foreground()) {
             uint8_t down[KEY_COUNT] = {0};
             // Mouse buttons count only while the cursor is captured, and a button already held when the capture began

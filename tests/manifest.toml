@@ -797,6 +797,13 @@ area = "os"
 cmd = ["{python}", "tests/controller_hold_test.py", "--cc", "{cc}"]
 
 [[test]]
+name = "recomp-host-menu-shortcut"
+tier = 1
+area = "input"
+paths = ["runtime/recomp_host_menu_shortcut.c", "runtime/recomp_host_menu_shortcut.h", "runtime/input.c", "tests/recomp_host_menu_shortcut_test.c", "tests/recomp_host_menu_shortcut_test.py"]
+cmd = ["{python}", "tests/recomp_host_menu_shortcut_test.py", "--cc", "{cc}", "--out", "{out}"]
+
+[[test]]
 name = "switch2-rumble"
 tier = 1
 area = "os"
