@@ -16,6 +16,7 @@ typedef struct RecompHostMenuShortcut {
 void recomp_host_menu_shortcut_reset(RecompHostMenuShortcut *shortcut);
 
 // Poll a normalized Home/Guide button state. Returns 1 only on a fresh press edge.
+// State is not internally synchronized; serialize calls for each instance (DKB uses its input lock).
 //
 // button_down is the raw physical state and must be supplied on every poll, including while the shortcut is disabled
 // or suppressed. enabled controls whether a new press can request the host menu; suppressed prevents a request while

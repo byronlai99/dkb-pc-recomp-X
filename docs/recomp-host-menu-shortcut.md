@@ -29,6 +29,9 @@ Use a device identity that is stable for the lifetime of a connection and unique
 generation. Reserve zero for no selected/connected device. Call `recomp_host_menu_shortcut_reset()` when intentionally
 starting a new shortcut lifecycle.
 
+Each state object is caller-owned and is not internally synchronized. Serialize polls for a given instance (for example,
+under the Recomp project's input lock); separate menus or independently polled devices should use separate state objects.
+
 ## SDL3 adapter example
 
 ```c
