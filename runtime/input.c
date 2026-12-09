@@ -1097,7 +1097,6 @@ static int pad_read(uint64_t *b, int32_t sl[2], int32_t sr[2]) {
 static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
     uint64_t b = 0;
     int32_t sl[2] = {0, 0}, sr[2] = {0, 0};
-    static int guide_held;
     int guide_toggle = 0;
     plat_mutex_lock(&lock);
     mouse_direct_mode();
