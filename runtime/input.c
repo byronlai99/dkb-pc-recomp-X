@@ -35,7 +35,7 @@
 #include "third_party/renhdrum/renhdrum_recomp_bridge.h"
 #endif
 
-enum { STICK_MAX = 32767, STICK_DIR = 16384, TRIGGER_ON = 16384, RESCAN_MS = 1000 };
+enum { STICK_MAX = 32767, STICK_DIR = 16384, RESCAN_MS = 1000 };
 
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static int state;                    // 0 not started, 1 running, -1 disabled or SDL failed
@@ -487,6 +487,19 @@ static float stick_dead_get(void) {
     return stick_dead;
 }
 
+static int trigger_on = -1;                // DKB_TRIGGER_THRESHOLD as a raw SDL trigger axis value; live (cfg_version)
+static unsigned trigger_on_seen;
+
+// Axis value above which ZL/ZR count as the Switch's digital buttons.
+static int trigger_on_get(void) {
+    unsigned ver = cfg_version();
+    if (trigger_on >= 0 && ver == trigger_on_seen) return trigger_on;
+    trigger_on_seen = ver;
+    double v = cfg_double("DKB_TRIGGER_THRESHOLD");
+    trigger_on = (int)((v < 5 ? 5 : v > 95 ? 95 : v) / 100.0 * STICK_MAX);
+    return trigger_on;
+}
+
 // One gamepad stick through the dead zone; SDL's Y grows downwards, the Switch's upwards.
 static void stick(SDL_GamepadAxis ax, SDL_GamepadAxis ay, float dead, int32_t out[2]) {
     input_pad_stick(SDL_GetGamepadAxis(pad, ax), -(int32_t)SDL_GetGamepadAxis(pad, ay), dead, out);
@@ -709,6 +722,17 @@ int64_t hos_now_ns(void) { return (int64_t)plat_now_ns(); }
 int hos_sdl_init(uint32_t subsystems) { return SDL_InitSubSystem(subsystems) ? 1 : 0; }
 
 static int hd_is_loaded(void) { return plat_cas32(&hd_loaded, 0, 0); }
+static volatile int32_t hd_speaker_ver = -1;
+static int hd_speaker_cfg(void) {
+    int v = cfg_int("DKB_RENHDRUM_SPEAKER");
+    return v < 0 ? 0 : v > 100 ? 100 : v;
+}
+static void hd_speaker_sync(void) {
+    if (!hd_is_loaded()) return;
+    int32_t v = (int32_t)cfg_version();
+    if (plat_xchg32(&hd_speaker_ver, v) == v) return;
+    rh_set_speaker_volume(hd_speaker_cfg());
+}
 static void hd_attach(SDL_Gamepad *p) {
     // The bridge can claim virtual Pro Controller 2 devices. Our virtual Bluetooth pads
     // already have an HD rumble transport, even before switch2_owns registers their IDs.
@@ -728,6 +752,7 @@ static int pad_hd_claimed(void) {
 static void hd_attach(SDL_Gamepad *p) { (void)p; }
 static void hd_detach(SDL_Gamepad *p) { (void)p; }
 static int pad_hd_claimed(void) { return 0; }
+static void hd_speaker_sync(void) {}
 #endif
 
 static SDL_Gamepad *pad2;
@@ -988,6 +1013,8 @@ static void start(void) {
         if (!strcmp(cfg_value("DKB_RENHDRUM"), "off")) rt_log("input: RenHDrum off (renhdrum = off)");
         else {
             rh_set_switch_gen(rt_game_version ? 1 : 2);   // Switch 2 mode for Bananza
+            rh_set_speaker_volume(hd_speaker_cfg());
+            plat_xchg32(&hd_speaker_ver, (int32_t)cfg_version());
             plat_xchg32(&hd_loaded, rh_load());
             int en = plat_cas32(&hd_enabled, -1, -1);
             if (hd_is_loaded() && en >= 0) rh_set_enabled(en);   // a setting applied before the library loaded
@@ -1041,8 +1068,8 @@ static int pad_physical(uint8_t pd[PAD_COUNT]) {
         return 0;
     }
     for (int p = PAD_SOUTH; p < PAD_ZL; p++) pd[p] = SDL_GetGamepadButton(pad, pad_sdl[p]);
-    pd[PAD_ZL] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_ON;
-    pd[PAD_ZR] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_ON;
+    pd[PAD_ZL] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > trigger_on_get();
+    pd[PAD_ZR] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > trigger_on_get();
     for (int p = PAD_ZR + 1; p < PAD_COUNT; p++) pd[p] = SDL_GetGamepadButton(pad, pad_sdl[p]);   // false without paddles
     // The guide button counts as held too: the press that opened the Xbox Game Bar must not open the menu on return.
     int held = pad_any_held(pd) || SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_GUIDE);
@@ -1156,6 +1183,7 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
     int overlay = shortcuts ? input_overlay_gate(&overlay_held, &b) : 0;
     sl[0] = st[0], sl[1] = st[1], sr[0] = st[2], sr[1] = st[3];
     plat_mutex_unlock(&lock);
+    hd_speaker_sync();
     if (fullscreen) gfx_window_toggle_fullscreen();
     if (toggle || guide_toggle) menu_toggle();
     if (overlay) menu_perf_cycle();
@@ -1247,6 +1275,7 @@ int input_pad_read(uint64_t *buttons, int32_t *lx, int32_t *ly) {
     int ok = state == 1 && pad_read(&b, sl, sr);
     int toggle = pad_fullscreen_take();
     plat_mutex_unlock(&lock);
+    hd_speaker_sync();
     if (toggle) gfx_window_toggle_fullscreen();
     *buttons = b;
     *lx = sl[0];
@@ -1298,8 +1327,8 @@ int input_poll2(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_
             on = 1;
             uint8_t pd[PAD_COUNT] = {0};
             for (int p = PAD_SOUTH; p < PAD_ZL; p++) pd[p] = SDL_GetGamepadButton(pad2, pad_sdl[p]);
-            pd[PAD_ZL] = SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_ON;
-            pd[PAD_ZR] = SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_ON;
+            pd[PAD_ZL] = SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > trigger_on_get();
+            pd[PAD_ZR] = SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > trigger_on_get();
             for (int p = PAD_ZR + 1; p < PAD_COUNT; p++) pd[p] = SDL_GetGamepadButton(pad2, pad_sdl[p]);
             if (!input_background_gate(&pad2_bg_latch, pad_in_background(), pad_any_held(pd))) {
                 b = input_map_pad_buttons(pd, input_pad_layout_pick(cfg_value("DKB_PAD_LAYOUT"), pad2_east_a));
@@ -1413,6 +1442,7 @@ int input_capture(int reset, int *id) {
     if (state == 1) pad_physical(p);
     int toggle = pad_fullscreen_take();
     plat_mutex_unlock(&lock);
+    hd_speaker_sync();
     if (toggle) gfx_window_toggle_fullscreen();
     int got = INPUT_CAPTURE_NONE;
     if (!reset) {
@@ -1441,6 +1471,7 @@ static int pad_s2(void) {
 
 int input_hd_vibration(int side, float al, float fl, float ah, float fh) {
 #if defined(_WIN32) || defined(__linux__)
+    hd_speaker_sync();
     return hd_is_loaded() ? rh_vibration(side, al, fl, ah, fh) : 0;
 #else
     (void)side; (void)al; (void)fl; (void)ah; (void)fh;

@@ -156,15 +156,23 @@ Issues: [#2] [#3] [#4] [#5] [#7] [#8] [#9]; the whole list is the
 
 0.6.0 was released on 7 December 2026.
 
-## 0.7.0
+## 0.7.0 (released 12 December)
 
-The open crashes reproduced from the recordings and scenarios 0.6.0 added (#126, #642, #573), the RADV particles (#524,
-#571), CPU-bound scenes on 4 to 6 thread CPUs (#141) and the next Metal steps (#151). Already on `bananza`: the RomFS
-read straight from the `.nup` (#545), the 240 fps real-time ceiling (#411), built-in mouse and wheel keys on the map
-(#637), the macOS translator fix (#695), RenHDrum haptics on Linux (#699), fewer MoltenVK terrain passes (#697), the
-pre-tonemap DLSS follow-ups (#693, #694) and a cheaper pre-tonemap scan (#703), the boss name card at its own width
-on ultrawide (#701), the Linux setup fix for paths with a space (#702), Quit game closing at once on Intel (#3) and
-DLSS on 3.2.0 at `dlss_mode = auto` and `ultra_performance`, which fell back to the game's upscaler in 0.6.0.
+Picture options (ambient occlusion, FXAA, XeSS, draw distance, high-resolution and far shadows, Minimal HUD #704),
+upscalers (the DLSS model #727, DLSS on 3.2.0 at `dlss_mode = auto`, DLSS on Linux #715, AMD's FSR 4 frame generation
+on Linux #713 and #714), NVIDIA Reflex, the "Match monitor" limit and 59.94 Hz pacing, music volume, the regional and
+Thai game languages (#677), the DualSense speaker volume (#729), the RomFS read from `.nup` files (#545), and the
+setup fixes for Linux (#702, #712) and macOS (#695, #708). The release notes credit each pull request.
+
+Measured and left as it is: on 4 logical processors the Hilltop's limit is the game's own main loop and job workers;
+the recorder thread on or off and the job workers' short sleeps spun, yielded or put on the OS timer all land at 55.6
+to 56.8 fps (#141). The dynamic HUD of #704 has no safe per-frame point on the HUD's thread yet.
+
+## 0.8.0
+
+The open crashes (#126, #642, #573, #707) from the players' recordings, the AMD particles (#524, #571), the #450 haze
+from the reporter's constant blocks, the dynamic HUD (#704), RomFS reads that wait on a short system (#706: read ahead
+off the game's thread, or keep the small files it rereads in memory) and the next Metal steps (#151).
 
 ## Later
 
@@ -173,6 +181,22 @@ DLSS on 3.2.0 at `dlss_mode = auto` and `ultra_performance`, which fell back to 
   each is still logged on its first call (#6, closed).
 - `upscaler = dlss` (docs/dkb-dlss.md) makes its own inputs, per-object motion vectors (`objmv`) and FSR 3.1 exist.
   Still missing: DLSS where the game renders at the output size and skips its upscaler.
+- Draw distance and shadow quality: done. The decoration's `FarClipDistance` is RomFS data
+  (`ClusteredRendering/ModelSettings.alsarc.zs`, nxnative's finding), so `draw_distance` rebuilds that archive at start
+  (romfs.c draw_overlay); the clipping and model LOD parameters looked at before decide nothing. The sun's shadow map
+  is sized at 1.0.0 main+0x71cbc from a base of 2048 times the dynamic resolution's ratio; `shadow_high` doubles the base
+  (patch set shadowhi). The Env `.bgsdw` parameters are the cloud shadow's and the shadow pass costs 0.1 ms, so there is
+  no lower setting worth having. The reach is `shadow_far` (patch set shadowfar): the far end of each view's cascade
+  split list, filled from the settings' +0x1ae8 (350 m) in three functions, is doubled. Forcing that list's entries
+  showed it decides where shadows stop; the RomFS copies of the values (`gsys.bgmsconf`) and the Env `ShadowPrePass`
+  far fade do not. Still open: the far
+  LOD of the voxel terrain itself. XeSS is in (`upscaler = xess`).
+- Read and adapt Longshot 4.0's Rust code (Team MagicBean, GPL-3.0, https://git.magicbean.dev/MagicBeanDev/Longshot,
+  released 6 December 2026). Its new builder, `longshot-builder`, lifts, compiles and packs the game files: a build after
+  a small change takes 5 to 10 s, fresh builds are 3.5x faster, and the output fell from 26 GB to 1.6 GB. Its game-side
+  core and mod API moved to Rust too, with TypeScript mods that reload while the game runs (experimental). Here,
+  regenerating one version's C takes about 100 s before the compile. First step: a `refs/` checkout and a reading of
+  how the builder makes rebuilds incremental; whether what we take stays Rust or becomes C and Python is decided after.
 
 ## Alongside
 

@@ -38,12 +38,14 @@ void *rt_patch_page(void) { return page; }
 void rt_register_host(uint64_t addr, GuestFn fn) {}
 void dkb_native_aa_live(void) {}
 double gfx_window_refresh_hz(void) { return 240.0; }
+double gfx_vsync_hz(void) { return 60.0; }   // gfx_window.c: 240 Hz divides to exactly 60
 uint64_t kern_now_ns(void) { return now; }
 uint64_t plat_now_ns(void) { return now; }
 int kern_core_away(void) { return 0; }
 void kern_core_back(int *away) {}
 void nvn_called(uint8_t *seen, const char *name) {}
 void movie_tick(Cpu *c) {}
+void dkb_hud_tick(void) {}
 void rt_frame_presented(const tex_t *tex, uint64_t n) {}
 int rt_ab(void) { return 0; }   // DKB_AB unset: every frame in an A block
 void rt_log(const char *fmt, ...) {

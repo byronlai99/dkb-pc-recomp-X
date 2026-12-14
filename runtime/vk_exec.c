@@ -1511,10 +1511,17 @@ static inline int scan_rt_c0_cand(const p_set_rt *rt) {
     return c0 && c0->d.format == NVN_FORMAT_R11G11B10F && c0->d.width >= 256 && c0->d.height >= 256;
 }
 
+// A candidate target (scan_rt_c0_cand) larger than the latched scene, which pre_dlss_scan then takes in its place.
+static inline int scan_rt_larger(const p_set_rt *rt, int is_cand, int matches_scene, uint64_t scene_addr, uint32_t scene_w,
+                                 uint32_t scene_h) {
+    return is_cand && scene_addr && !matches_scene &&
+           (uint64_t)rt->color[0]->d.width * rt->color[0]->d.height > (uint64_t)scene_w * scene_h;
+}
+
 static inline uint32_t pre_dlss_want(uint64_t scene_addr, int cur_rt_is_cand, int cur_rt_matches_scene, uint32_t rt_seq,
-                                     uint32_t last_scene_rt_seq) {
+                                     uint32_t last_scene_rt_seq, int cur_rt_larger) {
     uint32_t w = NVN_SCAN_RT | NVN_SCAN_CS_BIND | NVN_SCAN_DISPATCH;
-    if (!scene_addr) {
+    if (!scene_addr || cur_rt_larger) {   // no scene yet, or a target that would replace it (pre_dlss_scan, #744)
         w |= NVN_SCAN_DS;
         if (cur_rt_is_cand) w |= NVN_SCAN_DRAW;
     } else if (cur_rt_matches_scene && last_scene_rt_seq != rt_seq) {
@@ -1533,6 +1540,9 @@ static const VkTexImage *scan_peek_locked(const dpool_ref *pool, uint64_t h) {
     return img;
 }
 
+// The first candidate that resolves wins. pre_dlss_scan keeps the candidates collected against a smaller scene target
+// it later replaced (scan_rt_larger): they come first but do not resolve, since the upscaler reads the real scene, so
+// clearing them on a re-latch is not needed, and would lose the real scene's when a later pass took the latch (#744).
 static int scan_resolve_cands(const ScanCand *cands, int ncand, uint32_t *target_rt_seq_out, uint64_t *scene_addr_out,
                               uint32_t *in_w_out, uint32_t *in_h_out, uint32_t *out_w_out, uint32_t *out_h_out) {
     if (!ncand) return 0;
@@ -1645,7 +1655,8 @@ static void pre_dlss_scan(const VkExec *ex_c, const uint64_t *handles, int n) {
     for (int hi = 0; hi <= last_disp_hi && !found; hi++) {
         if (!handles[hi]) continue;
         if (!(nvn_handle_scan_flags(handles[hi]) &
-              pre_dlss_want(scene_addr, cur_rt_is_cand, cur_rt_matches_scene, rt_seq, last_scene_rt_seq)))
+              pre_dlss_want(scene_addr, cur_rt_is_cand, cur_rt_matches_scene, rt_seq, last_scene_rt_seq,
+                            scan_rt_larger(&cur_rt, cur_rt_is_cand, cur_rt_matches_scene, scene_addr, scene_w, scene_h))))
             continue;
         const op_hdr *h = nvn_op_first(handles[hi]);
         int depth = 0;
@@ -1666,7 +1677,8 @@ static void pre_dlss_scan(const VkExec *ex_c, const uint64_t *handles, int n) {
             case OP_CALL: {
                 uint64_t t = ((const p_jump *)a)->target;
                 if (t && !(nvn_handle_scan_flags(t) &
-                           pre_dlss_want(scene_addr, cur_rt_is_cand, cur_rt_matches_scene, rt_seq, last_scene_rt_seq)))
+                           pre_dlss_want(scene_addr, cur_rt_is_cand, cur_rt_matches_scene, rt_seq, last_scene_rt_seq,
+                                         scan_rt_larger(&cur_rt, cur_rt_is_cand, cur_rt_matches_scene, scene_addr, scene_w, scene_h))))
                     break;
                 if (depth >= CALL_DEPTH) { h = NULL; continue; }
                 ret[depth++] = nvn_op_next(h);
@@ -1712,11 +1724,15 @@ static void pre_dlss_scan(const VkExec *ex_c, const uint64_t *handles, int n) {
             case OP_DRAW_IDX:
             case OP_DRAW_IDX_IND: {
                 if (!cur_rt_is_cand) break;
-                if (scene_addr && (!cur_rt_matches_scene || last_scene_rt_seq == rt_seq)) break;
+                const tex_t *c0 = cur_rt.color[0];
+                // A depth-tested target larger than the latched one replaces it: the Groove Layer draws a 512x512
+                // depth-tested pass before the scene on 6 frames of 8, and latching that left pre-tonemap DLSS off on
+                // those frames, so it switched on and off every few frames (#744).
+                int larger = scan_rt_larger(&cur_rt, cur_rt_is_cand, cur_rt_matches_scene, scene_addr, scene_w, scene_h);
+                if (scene_addr && !larger && (!cur_rt_matches_scene || last_scene_rt_seq == rt_seq)) break;
                 if (h->op == OP_DRAW && ((const p_draw *)a)->count <= 0) break;
                 if (h->op == OP_DRAW_IDX && ((const p_draw_idx *)a)->count <= 0) break;
-                const tex_t *c0 = cur_rt.color[0];
-                if (!scene_addr) {
+                if (!scene_addr || larger) {
                     const tex_t *dz = cur_rt.depth;
                     // Require depth testing when latching the scene pass so post-FX passes (e.g. tonemap with a leftover depth target) do not re-arm.
                     if (dz && ds.dt &&
@@ -3249,7 +3265,7 @@ static int par_take(VkExec *ex, const op_hdr *h, const void *a) {
         // DLSS takes the scene's depth and camera from the first scene draw of a pass, in draw order. The slices are
         // recorded at once, so the collection notes it here from ex, which has the draw's targets and binds: a draw
         // the slice later skips (a pipeline still building) may note it, with the same targets and camera.
-        if (!PC.dlss_done && ex->depth.image && vk_temporal_wanted())
+        if (!PC.dlss_done && ex->depth.image && vk_scene_wanted())
             PC.dlss_done = (uint8_t)vk_dlss_scene_draw(ex);
         // DKB_OBJMV notes the slices' draws here, in draw order
         if (__builtin_expect(vk_objmv_on, 0)) vk_objmv_draw(ex, h->op, a);
@@ -4284,7 +4300,7 @@ static const op_hdr *par_collect_walk(VkExec *ex, const op_hdr *h, int d0, int *
             slice_draws++, draws++;
             vk_exec_frame.draws_seen++;
             draws_total++, pass_draws++;
-            if (__builtin_expect(!dlss_done && ex->depth.image && vk_temporal_wanted(), 0))
+            if (__builtin_expect(!dlss_done && ex->depth.image && vk_scene_wanted(), 0))
                 dlss_done = (uint8_t)vk_dlss_scene_draw(ex);
             if (__builtin_expect(vk_objmv_on, 0)) {   // as in par_take
                 // The motion pass reads the draw's vertex attributes (vk_objmv.c geo_note, skin_note): the binds held
