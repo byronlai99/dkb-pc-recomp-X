@@ -53,6 +53,7 @@ void vk_queue_lock(void);
 void vk_queue_unlock(void);
 int vk_antilag_available(void);   // vk_antilag.c: the device can run AMD Anti-Lag 2; its row is shown only then
 int vk_reflex_available(void);    // vk_reflex.c: the device can run NVIDIA Reflex; its row is shown only then
+int vk_reflex2_available(void);   // vk_reflex2.c: nvngx_latewarp.dll is present on an NVIDIA GPU; shown only then
 int vk_splash_up(void);           // vk_splash.c: the start-up screen is up
 void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 int res_sizes(unsigned out[2], unsigned scene[2]);
@@ -358,11 +359,11 @@ static int vk_up(const MenuTarget *t) {
     return 1;
 }
 
-// Roboto Medium (Latin, Cyrillic, dashes and quotes) at 26 px per 1080 lines, with the glyphs of the Japanese, Korean
-// and Chinese language names merged in from a system font when there is one (each language is named in its own script);
-// the Chinese catalog's own text comes from that font too, so the menu can switch language at any time.
+// Roboto Medium (Latin with Extended-A, Cyrillic, dashes and quotes) at 26 px per 1080 lines, with the glyphs of the
+// Japanese, Korean, Chinese and Thai catalogs and language names merged in from a system font of each script when there
+// is one (each language is named in its own script), so the menu can switch language at any time.
 // Made again when the window height changes; the old texture goes after the queue is idle (CreateFontsTexture).
-static const ImWchar kRanges[] = {0x0020, 0x00FF, 0x0400, 0x052F, 0x2010, 0x2027, 0};
+static const ImWchar kRanges[] = {0x0020, 0x017F, 0x0400, 0x052F, 0x2010, 0x2027, 0};   // Latin-1 and Extended-A (Polish)
 static const struct { const char *lang; UiTextId name; } kCjk[] = {
     {"ja", UI_MENU_LANGNAME_JA}, {"ko", UI_MENU_LANGNAME_KO}, {"zh-Hans", UI_MENU_LANGNAME_ZH_HANS},
     {"zh-Hant", UI_MENU_LANGNAME_ZH_HANT}, {"th", UI_MENU_LANGNAME_TH},
@@ -428,10 +429,9 @@ static int fonts_up(float scale) {
         }
         merged++;
         ImFontGlyphRangesBuilder b;
-        if (!strcmp(kCjk[i].lang, "zh-Hans"))
-            for (int id = 0; id < UI_TEXT_COUNT; id++) b.AddText(ui_text_in("zh-Hans", (UiTextId)id));
-        else
-            b.AddText(ui_text_in("en", kCjk[i].name));
+        for (int id = 0; id < UI_TEXT_COUNT; id++)   // the catalog in this script, so the menu can switch at any time
+            if (ui_text_defined(kCjk[i].lang, (UiTextId)id)) b.AddText(ui_text_in(kCjk[i].lang, (UiTextId)id));
+        b.AddText(ui_text_in("en", kCjk[i].name));
         b.BuildRanges(&ranges[i]);
         ImFontConfig mc;
         mc.MergeMode = true;
@@ -1019,8 +1019,14 @@ static void tab_display(float scale) {
         if (vk_antilag_available()) opt_toggle("DKB_ANTILAG", UI_MENU_ANTILAG, UI_MENU_ANTILAG_DESC);   // vk_antilag.c
         if (vk_reflex_available()) {   // vk_reflex.c
             static const UiTextId reflex[] = {UI_MENU_OFF, UI_MENU_REFLEX_ON, UI_MENU_REFLEX_BOOST};
-            opt_choice("DKB_REFLEX", UI_MENU_REFLEX, reflex, 3, UI_MENU_REFLEX_DESC);
+            // Choosing Reflex 1 turns Frame Warp off, and only when it is on, so dkb.ini gains no reflex2 line.
+            if (opt_choice("DKB_REFLEX", UI_MENU_REFLEX, reflex, 3, UI_MENU_REFLEX_DESC) &&
+                strcmp(cfg_value("DKB_REFLEX"), "0") && cfg_bool("DKB_REFLEX2"))
+                cfg_set("DKB_REFLEX2", "0");
         }
+        // Reflex 1 keeps its setting: vk_reflex.c wanted_mode steps it aside only while Frame Warp can run, so a
+        // session whose NGX extensions came up without Frame Warp keeps Reflex 1 until the restart.
+        if (vk_reflex2_available()) opt_toggle("DKB_REFLEX2", UI_MENU_REFLEX2, UI_MENU_REFLEX2_DESC);   // vk_reflex2.c
         rows_frame_gen();
     }
     if (!rt_game_version && settings_section(UI_MENU_ULTRAWIDE, "ultrawide")) {
@@ -1318,10 +1324,12 @@ static void tab_controls(float scale) {
 
 static void tab_menu(float scale) {
     opt_begin("##menu", scale);
-    static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_RU,
-                                     UI_MENU_LANGNAME_ZH_HANS,
-                                     UI_MENU_LANGNAME_PT_BR};
-    opt_choice("DKB_MENU_LANG", UI_MENU_MENU_LANG, langs, 5, UI_MENU_MENU_LANG_DESC);
+    // In the order of cfg.c's MENU_LANG values, after the automatic choice.
+    static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_JA, UI_MENU_LANGNAME_FR,
+                                     UI_MENU_LANGNAME_DE, UI_MENU_LANGNAME_IT, UI_MENU_LANGNAME_ES, UI_MENU_LANGNAME_NL,
+                                     UI_MENU_LANGNAME_RU, UI_MENU_LANGNAME_ZH_HANS, UI_MENU_LANGNAME_ZH_HANT,
+                                     UI_MENU_LANGNAME_KO, UI_MENU_LANGNAME_PT_BR, UI_MENU_LANGNAME_PL, UI_MENU_LANGNAME_TH};
+    opt_choice("DKB_MENU_LANG", UI_MENU_MENU_LANG, langs, sizeof langs / sizeof *langs, UI_MENU_MENU_LANG_DESC);
     static const UiTextId themes[] = {UI_MENU_THEME_DK, UI_MENU_THEME_CLASSIC};
     opt_choice("DKB_MENU_THEME", UI_MENU_THEME, themes, 2, UI_MENU_THEME_DESC);
     opt_toggle("DKB_MENU_HINT", UI_MENU_HINT, UI_MENU_HINT_DESC);
@@ -1439,7 +1447,8 @@ static void tab_advanced(float scale) {
     opt_toggle("DKB_ASTC_BC", UI_MENU_ASTC_BC, UI_MENU_ASTC_BC_DESC);
 
     opt_group(UI_MENU_GROUP_FIXES);
-    opt_toggle("DKB_LOD_GUARD", UI_MENU_LOD_GUARD, UI_MENU_LOD_GUARD_DESC);
+    // The LOD guard waits for one TotK 1.2.1 function (nvn_api_core.c obs_release_read) and does nothing elsewhere.
+    if (rt_game_version == 121) opt_toggle("DKB_LOD_GUARD", UI_MENU_LOD_GUARD, UI_MENU_LOD_GUARD_DESC);
     opt_toggle("DKB_FIX_C0", UI_MENU_FIX_C0, UI_MENU_FIX_C0_DESC);
     opt_toggle("DKB_FIX_ZERO", UI_MENU_FIX_ZERO, UI_MENU_FIX_ZERO_DESC);
     opt_toggle("DKB_LIST_RESTART", UI_MENU_LIST_RESTART, UI_MENU_LIST_RESTART_DESC);

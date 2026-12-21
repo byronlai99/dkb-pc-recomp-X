@@ -27,6 +27,14 @@
 # late as it can, for less delay from input to the screen; 1 is on, 2 is on + boost. The row appears in Display > Frame
 # rate only where the device has it. Not used with frame generation. Changes while the game runs take effect at once.
 # reflex = 0
+# NVIDIA Reflex 2 Frame Warp (experimental, off by default): on an NVIDIA GPU with nvngx_latewarp.dll next to dkb.exe,
+# in dlss\, or at reflex2_path, reprojects each frame right before display with the newest mouse turn. Turning it on
+# requires a restart unless the run started with reflex2 = 1 or upscaler = dlss (when paired with upscaler = dlss,
+# put nvngx_latewarp.dll beside dkb.exe). Without a temporal upscaler (dlss, fsr3, fsr4, xess) there is no pre-HUD
+# picture, so the HUD is warped with the scene. Mutually exclusive with reflex; steps aside with frame generation.
+# reflex2 = 0
+# Optional path to nvngx_latewarp.dll or its folder (used when Reflex 2 initialises NGX itself). Read at start.
+# reflex2_path =
 
 [performance]
 # The keys of this section and of [diagnostics] are for testing and troubleshooting, and take effect at the next start.
@@ -86,8 +94,8 @@
 # zstd_check = 0
 
 # Render fixes.
-# Wait for the game to finish rewriting level-of-detail data before the GPU reads it: stops objects flashing in the
-# wrong place and a flat far field for a frame.
+# TotK 1.2.1 only (no effect on Bananza): wait for the game to finish rewriting level-of-detail data before the GPU
+# reads it: stops objects flashing in the wrong place and a flat far field for a frame.
 # lod_guard = 1
 # Fill the driver-reserved constant bank c0 (storage sizes, dispatch size, point size, base instance) instead of zeros.
 # fix_c0 = 1
@@ -363,8 +371,8 @@
 # lang = en-US
 # System mode reported to the game: docked or handheld.
 # operation_mode = docked
-# Language of the settings menu and the overlay: en, ru, zh-Hans or pt-BR. Default: the system language, Chinese,
-# Russian or Portuguese, English if it is none of them.
+# Language of the settings menu and the overlay: en, ru, zh-Hans, pt-BR or it. Default: the system language, Chinese,
+# Russian, Portuguese or Italian, English if it is none of them.
 # menu_lang = en
 # Show a short hint about the settings menu (F1, or Minus + Plus on a controller) for 15 seconds at start-up: 0 or 1.
 # menu_hint = 1
