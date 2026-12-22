@@ -1,14 +1,17 @@
 name: DKB setup Win only
 
-# Build only the Windows setup package. The artifact contains the portable setup zip,
-# DKB-Launcher.exe and dkb-release.txt. Linux, macOS, AppImage and GitHub Release
-# publishing are intentionally handled by the full dkb-release.yml workflow.
+# Build only the Windows setup package. Cache pinned downloads, SDL3 and the
+# translator's NativeAOT output between manual runs; no game files are included.
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: dkb-setup-win-only-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   windows:
@@ -17,22 +20,86 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # make_release.py stamps the commit into the version
+          fetch-depth: 1   # version and timestamp need only HEAD
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - uses: astral-sh/setup-uv@v5   # make_release.py installs the installer's wheels with uv
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
+
+      # Each pinned file is SHA-256 verified by make_release.py on use.
+      - name: Cache pinned release downloads
+        uses: actions/cache@v4
+        with:
+          path: toolchain/release-dl
+          key: dkb-win-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py') }}
+          restore-keys: |
+            dkb-win-downloads-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache unpacked pinned tools and Python wheels
+        uses: actions/cache@v4
+        with:
+          path: |
+            toolchain/release-work/llvm-mingw
+            toolchain/release-work/tcltk
+            toolchain/uv-cache
+          key: dkb-win-unpacked-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py', 'tools/requirements-installer.txt') }}
+
+      # SDL3 is validated against the source, libusb and LLVM pins by its
+      # existing .built stamp. Keep this independent of other release changes.
+      - name: Cache SDL3 with libusb
+        uses: actions/cache@v4
+        with:
+          path: |
+            toolchain/release-work/sdl3-libusb/install
+            toolchain/release-work/sdl3-libusb/.built
+          key: dkb-win-sdl3-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py') }}
+
+      # The translator identity includes the build script, csproj, Program.cs,
+      # Ryujinx vendor tree, and patches. Avoid rebuilding NativeAOT when those
+      # inputs match; no output from a different translator revision is reused.
+      - name: Detect SDK version
+        id: sdk
+        shell: pwsh
+        run: |
+          "version=$(dotnet --version)" >> $env:GITHUB_OUTPUT
+
+      - name: Cache shader translator
+        id: translator-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/xlate/dkb_xlate.exe
+            build/xlate/dkb_xlate.id
+          key: dkb-xlate-win-v2-${{ runner.arch }}-${{ steps.sdk.outputs.version }}-${{ hashFiles('tools/build_xlate.py', 'tools/xlate/**', 'tools/vendor/ryujinx/**') }}
+
+      - name: Cache NuGet packages for translator rebuilds
+        if: steps.translator-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: dkb-nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}-${{ hashFiles('tools/xlate/**', 'tools/vendor/ryujinx/**/*.csproj', 'tools/vendor/ryujinx/**/*.props', 'tools/vendor/ryujinx/**/*.targets') }}
+          restore-keys: |
+            dkb-nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}-
+
       - run: python tools/check_content.py
-      - run: python tools/build_xlate.py
-      - run: python tools/make_release.py --game dkb --zip
+
+      - name: Build shader translator
+        if: steps.translator-cache.outputs.cache-hit != 'true'
+        run: python tools/build_xlate.py
+
+      - name: Assemble Windows Setup
+        run: python tools/make_release.py --game dkb
+
       - uses: actions/upload-artifact@v4
         with:
           name: DKB-Setup-windows-only
-          path: |
-            build/release/DKB-Setup-*-windows.zip
-            build/release/DKB-Launcher.exe
-            build/release/dkb-release.txt
+          path: build/release/DKB-Setup/
+          include-hidden-files: true
+          compression-level: 3
           if-no-files-found: error
