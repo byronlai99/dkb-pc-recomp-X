@@ -1,14 +1,17 @@
 name: DKB setup Win only
 
-# Build only the Windows setup package. The artifact contains the portable setup zip,
-# DKB-Launcher.exe and dkb-release.txt. Linux, macOS, AppImage and GitHub Release
-# publishing are intentionally handled by the full dkb-release.yml workflow.
+# Build only the Windows setup package. Cache pinned downloads, SDL3 and the
+# translator's NativeAOT output between manual runs; no game files are included.
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: dkb-setup-win-only-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   windows:
@@ -21,13 +24,47 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - uses: astral-sh/setup-uv@v5   # make_release.py installs the installer's wheels with uv
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: tools/requirements-installer.txt
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
+
+      # Unchanged pins retain their downloads; SDL3's validated build can be
+      # restored independently of changes to the game runtime and GUI.
+      - name: Cache pinned release downloads and SDL3 build
+        uses: actions/cache@v4
+        with:
+          path: |
+            toolchain/release-dl
+            toolchain/release-work/sdl3-libusb
+          key: dkb-win-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py') }}
+          restore-keys: |
+            dkb-win-release-${{ runner.os }}-${{ runner.arch }}-
+
+      # The translator identity includes the build script, csproj, Program.cs,
+      # Ryujinx vendor tree, and patches. Avoid rebuilding NativeAOT when those
+      # inputs match; no output from a different translator revision is reused.
+      - name: Cache shader translator
+        id: translator-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/xlate/dkb_xlate.exe
+            build/xlate/dkb_xlate.id
+          key: dkb-xlate-win-v1-${{ runner.arch }}-${{ hashFiles('tools/build_xlate.py', 'tools/xlate/**', 'tools/vendor/ryujinx/**') }}
+
       - run: python tools/check_content.py
-      - run: python tools/build_xlate.py
-      - run: python tools/make_release.py --game dkb --zip
+
+      - name: Build shader translator
+        if: steps.translator-cache.outputs.cache-hit != 'true'
+        run: python tools/build_xlate.py
+
+      - name: Assemble Windows Setup
+        run: python tools/make_release.py --game dkb --zip
+
       - uses: actions/upload-artifact@v4
         with:
           name: DKB-Setup-windows-only
