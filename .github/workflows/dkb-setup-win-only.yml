@@ -32,17 +32,22 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      # Unchanged pins retain their downloads; SDL3's validated build can be
-      # restored independently of changes to the game runtime and GUI.
-      - name: Cache pinned release downloads and SDL3 build
+      # Each pinned file is SHA-256 verified by make_release.py on use.
+      - name: Cache pinned release downloads
         uses: actions/cache@v4
         with:
-          path: |
-            toolchain/release-dl
-            toolchain/release-work/sdl3-libusb
-          key: dkb-win-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py') }}
+          path: toolchain/release-dl
+          key: dkb-win-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py') }}
           restore-keys: |
-            dkb-win-release-${{ runner.os }}-${{ runner.arch }}-
+            dkb-win-downloads-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      # SDL3 is validated against the source, libusb and LLVM pins by its
+      # existing .built stamp. Keep this independent of other release changes.
+      - name: Cache SDL3 with libusb
+        uses: actions/cache@v4
+        with:
+          path: toolchain/release-work/sdl3-libusb
+          key: dkb-win-sdl3-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py') }}
 
       # The translator identity includes the build script, csproj, Program.cs,
       # Ryujinx vendor tree, and patches. Avoid rebuilding NativeAOT when those
