@@ -29,7 +29,18 @@ Caches: pinned downloads v2 (SHA-256 checked on download/use), extracted LLVM/Tc
 Warm cache bytes before: 441810708; after: 257831342 (excluding NuGet). About 421.3 to 245.9 MiB. No demonstrated speed gain from dedup alone. Old downloads-v1 caches can be removed with gh cache delete by ID after filtering exact prefix.
 
 ## Branch lifecycle
-Completed squash-merged branches: feat/independent-stick-deadzones (#3), feat/dynamic-build-workers (#4), perf/setup-win-ci-cache (#5), perf/setup-cache-dedup (#6). Archive these under archive/ before deleting original refs. Preserve upstream/* submission branches and unverified feature/test branches. Squash merges do not preserve original commit ancestry; use archive refs to retain original history.
+Completed squash-merged branches: feat/independent-stick-deadzones (#3), feat/dynamic-build-workers (#4), perf/setup-win-ci-cache (#5), perf/setup-cache-dedup (#6). Archive refs preserve original history after squash merges.
+
+Archive inventory (2026-12-22):
+- `archive/feat/independent-stick-deadzones`
+- `archive/feat/dynamic-build-workers`
+- `archive/perf/setup-win-ci-cache`
+- `archive/perf/setup-cache-dedup`
+- `archive/feature/recomp-host-menu-shortcut`
+- `archive/feature/skip-ultrawide-layouts`
+- `archive/perf/reuse-installed-romfs-057-test`
+
+The last three legacy branches are archived by request, not certified as merged into dev. Preserve both upstream/* submission branches. Original refs have been removed.
 
 ## Local installer notes
 For a local unpacked Windows Setup on RAMDisk, release_layout in installer/layout.py can set temp=root / 'build' instead of None. This is a local customization, not a fork default. Explicit --temp takes priority. --temp alone is not a GUI option; use --dest with CLI mode. Shader translation and warmup have separate worker controls; installer --jobs does not govern them.
