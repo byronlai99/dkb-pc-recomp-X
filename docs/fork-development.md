@@ -1,0 +1,38 @@
+# Fork development handoff
+
+Updated 2026-12-22. Default branch: `dev`. Upstream: Lucas-blip-png/dkb-pc-recomp (`bananza`).
+
+## Fork changes
+- Reuse installed RomFS during updates.
+- Independent left/right stick deadzones, live settings, both players and legacy fallback. PR #3; user verified in gameplay.
+- GUI and CLI default build workers: max(1, (os.cpu_count() or 8) * 3 // 4). Explicit --jobs retained. PR #4; Ryzen 7 5700X log confirmed 12 jobs.
+- Build workflows manual; Content guard and Installer tests remain automatic.
+- Windows Setup CI caching and single ZIP artifact: PR #5.
+- Remove redundant downloaded LLVM archive after successful assembly when extracted stamp exists: PR #6.
+
+## Windows Setup CI
+`gh workflow run dkb-setup-win-only.yml --repo byronlai99/dkb-pc-recomp-X --ref dev`
+
+Artifact DKB-Setup-windows-only contains the Setup directory contents directly, not a nested release ZIP. Compression level 3; hidden files included. Keep all runtime dependencies.
+
+Caches: pinned downloads v2 (SHA-256 checked on download/use), extracted LLVM/TclTk/uv, SDL installed outputs and stamp, NativeAOT EXE and identity keyed by source and SDK version, NuGet packages on translator rebuild. Cache scopes are branch-specific; first dev build may be cold. Do not reuse stale extracted caches across pin changes.
+
+| Run | Seconds | Result |
+|---|---:|---|
+| 50952889690 original | 229 | pass |
+| 50954123449 cold | 250 | pass |
+| 50955280055 warm | 84 | pass |
+| 50958514840 single ZIP warm | 78 | pass |
+| 50959310898 dedup cold | 187 | pass |
+| 50960216623 dedup warm | 88 | pass |
+
+Warm cache bytes before: 441810708; after: 257831342 (excluding NuGet). About 421.3 to 245.9 MiB. No demonstrated speed gain from dedup alone. Old downloads-v1 caches can be removed with gh cache delete by ID after filtering exact prefix.
+
+## Branch lifecycle
+Completed squash-merged branches: feat/independent-stick-deadzones (#3), feat/dynamic-build-workers (#4), perf/setup-win-ci-cache (#5), perf/setup-cache-dedup (#6). Archive these under archive/ before deleting original refs. Preserve upstream/* submission branches and unverified feature/test branches. Squash merges do not preserve original commit ancestry; use archive refs to retain original history.
+
+## Local installer notes
+For a local unpacked Windows Setup on RAMDisk, release_layout in installer/layout.py can set temp=root / 'build' instead of None. This is a local customization, not a fork default. Explicit --temp takes priority. --temp alone is not a GUI option; use --dest with CLI mode. Shader translation and warmup have separate worker controls; installer --jobs does not govern them.
+
+## Next work
+Benchmark dev cold/warm after cache population; inspect actual artifact contents and cache transfer/assembly/upload timing before further optimization. Keep upstream changes isolated from fork-specific CI.
