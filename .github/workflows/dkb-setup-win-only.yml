@@ -94,14 +94,12 @@ jobs:
         run: python tools/build_xlate.py
 
       - name: Assemble Windows Setup
-        run: python tools/make_release.py --game dkb --zip
+        run: python tools/make_release.py --game dkb
 
       - uses: actions/upload-artifact@v4
         with:
           name: DKB-Setup-windows-only
-          path: |
-            build/release/DKB-Setup-*-windows.zip
-            build/release/DKB-Launcher.exe
-            build/release/dkb-release.txt
-          compression-level: 0
+          path: build/release/DKB-Setup/
+          include-hidden-files: true
+          compression-level: 3
           if-no-files-found: error
