@@ -37,9 +37,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: toolchain/release-dl
-          key: dkb-win-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py') }}
+          key: dkb-win-downloads-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py') }}
           restore-keys: |
-            dkb-win-downloads-v1-${{ runner.os }}-${{ runner.arch }}-
+            dkb-win-downloads-v2-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Cache unpacked pinned tools and Python wheels
         uses: actions/cache@v4
@@ -50,6 +50,9 @@ jobs:
             toolchain/uv-cache
           key: dkb-win-unpacked-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py', 'tools/requirements-installer.txt') }}
 
+      # The verified, extracted LLVM tree is already cached separately.
+      # Remove its original ZIP only after successful assembly, before cache save.
+      # On a cold cache or changed pin, make_release.py downloads it as needed.
       # SDL3 is validated against the source, libusb and LLVM pins by its
       # existing .built stamp. Keep this independent of other release changes.
       - name: Cache SDL3 with libusb
@@ -95,6 +98,13 @@ jobs:
 
       - name: Assemble Windows Setup
         run: python tools/make_release.py --game dkb
+
+      - name: Remove redundant LLVM download
+        shell: pwsh
+        run: |
+          if (Test-Path 'toolchain/release-work/llvm-mingw/.unpacked') {
+            Get-ChildItem 'toolchain/release-dl' -Filter 'llvm-mingw-*-ucrt-x86_64.zip' -File | Remove-Item -Force
+          }
 
       - uses: actions/upload-artifact@v4
         with:
