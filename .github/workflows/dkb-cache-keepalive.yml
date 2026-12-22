@@ -1,0 +1,80 @@
+name: DKB cache keepalive
+
+on:
+  schedule:
+    - cron: '23 2 1,6,11,16,21,26 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dkb-cache-keepalive
+  cancel-in-progress: true
+
+jobs:
+  keepalive:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Detect SDK version
+        id: sdk
+        shell: pwsh
+        run: |
+          "version=$(dotnet --version)" >> $env:GITHUB_OUTPUT
+
+      - name: Cache pinned release downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: toolchain/release-dl
+          key: dkb-win-downloads-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py') }}
+
+
+      - name: Cache unpacked pinned tools and Python wheels
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            toolchain/release-work/llvm-mingw
+            toolchain/release-work/tcltk
+            toolchain/uv-cache
+          key: dkb-win-unpacked-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py', 'tools/requirements-installer.txt') }}
+
+      # The verified, extracted LLVM tree is already cached separately.
+      # Remove its original ZIP only after successful assembly, before cache save.
+      # On a cold cache or changed pin, make_release.py downloads it as needed.
+      # SDL3 is validated against the source, libusb and LLVM pins by its
+      # existing .built stamp. Keep this independent of other release changes.
+
+      - name: Cache SDL3 with libusb
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            toolchain/release-work/sdl3-libusb/install
+            toolchain/release-work/sdl3-libusb/.built
+          key: dkb-win-sdl3-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py') }}
+
+      # The translator identity includes the build script, csproj, Program.cs,
+      # Ryujinx vendor tree, and patches. Avoid rebuilding NativeAOT when those
+      # inputs match; no output from a different translator revision is reused.
+
+      - name: Cache shader translator
+        id: translator-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/xlate/dkb_xlate.exe
+            build/xlate/dkb_xlate.id
+          key: dkb-xlate-win-v2-${{ runner.arch }}-${{ steps.sdk.outputs.version }}-${{ hashFiles('tools/build_xlate.py', 'tools/xlate/**', 'tools/vendor/ryujinx/**') }}
+
+
+      - name: Cache NuGet packages for translator rebuilds
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.nuget/packages
+          key: dkb-nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}-${{ hashFiles('tools/xlate/**', 'tools/vendor/ryujinx/**/*.csproj', 'tools/vendor/ryujinx/**/*.props', 'tools/vendor/ryujinx/**/*.targets') }}
+
