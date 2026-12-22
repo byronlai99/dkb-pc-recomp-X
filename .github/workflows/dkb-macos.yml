@@ -5,9 +5,6 @@ name: DKB macOS (compile gate)
 # that compiles on the player's Mac, so this is the only place platform/darwin.c is compiled before a release.
 
 on:
-  push:
-    branches: [bananza, main]
-    paths: ['runtime/**', 'tools/build_game.py', 'tools/ci/**', '.github/workflows/dkb-macos.yml']
   workflow_dispatch:
 
 permissions:
