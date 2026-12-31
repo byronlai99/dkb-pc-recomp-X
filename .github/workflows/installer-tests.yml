@@ -55,7 +55,7 @@ jobs:
           python-version: "3.12"
       - name: Test RenHDrum bridge and input integration
         run: |
-          python tests/renhdrum_posix_test.py --cc cc
-          python tests/renhdrum_bridge_test.py --cc cc
-          python tests/dkb_pad_actions_test.py --cc cc
-          python tests/sdl_init_ref_test.py --cc cc
+          python tests/renhdrum_posix_test.py --cc clang
+          python tests/renhdrum_bridge_test.py --cc clang
+          python tests/dkb_pad_actions_test.py --cc clang
+          python tests/sdl_init_ref_test.py --cc clang
