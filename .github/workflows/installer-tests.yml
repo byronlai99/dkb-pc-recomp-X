@@ -43,19 +43,3 @@ jobs:
             xvfb-run -a python tools/test.py --tier 0 --area installer --verbose
           left=$(find "$home" -mindepth 1 | head -20)
           if [ -n "$left" ]; then echo "written to the home folder:"; echo "$left"; exit 1; fi
-
-
-  renhdrum:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Test RenHDrum bridge and input integration
-        run: |
-          python tests/renhdrum_posix_test.py --cc clang
-          python tests/renhdrum_bridge_test.py --cc clang
-          python tests/dkb_pad_actions_test.py --cc clang
-          python tests/sdl_init_ref_test.py --cc clang

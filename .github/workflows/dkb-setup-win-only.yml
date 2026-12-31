@@ -99,6 +99,17 @@ jobs:
       - name: Assemble Windows Setup
         run: python tools/make_release.py --game dkb
 
+      - name: Test Windows RenHDrum integration
+        shell: pwsh
+        run: |
+          $cc = (Resolve-Path 'build/release/DKB-Setup/llvm/bin/clang.exe').Path
+          foreach ($test in @('renhdrum_bridge_test.py', 'dkb_pad_actions_test.py', 'sdl_init_ref_test.py')) {
+            python "tests/$test" --cc $cc
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          python tests/installer_renhdrum_test.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Remove redundant LLVM download
         shell: pwsh
         run: |
