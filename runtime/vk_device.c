@@ -10,8 +10,11 @@
 #include "cfg.h"
 #include "fsr4fi_plan.h"
 #include "host.h"
+#include "splash.h"
 #include "vk.h"
+#include "vk_stereo.h"
 #include "vk_dlssg.h"
+#include "vk_leia.h"
 #include "vk_objmv.h"
 #include "platform/platform.h"
 
@@ -259,8 +262,10 @@ static int create_instance(void) {
         flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
     }
 #endif
-    VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "TotK Recomp",
-                             .pEngineName = "TotK Recomp", .apiVersion = VK_API_VERSION_1_3};
+    // The project's name, as the splash shows it ("DKB Recomp", or "TotK Recomp" for a TotK build): drivers and their
+    // per-application settings (Mesa's driconf) tell the games apart by it. It was "TotK Recomp" for both.
+    VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = splash_project_name(),
+                             .pEngineName = splash_project_name(), .apiVersion = VK_API_VERSION_1_3};
     VkInstanceCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
                                .flags = flags,
                                .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext,
@@ -717,12 +722,12 @@ static int create_device(void) {
     // An NVIDIA GPU on Windows: external memory and semaphores from Win32 handles, which DLSS Frame Generation through
     // D3D12 shares its images and fence with (vk_dlssg.cpp). Asked for always: frame_gen_by can be changed while the
     // game runs, and the device is made once.
-    int dlssg_interop = 0;
-    if (g_vk.props.vendorID == 0x10de) {
+    // The LeiaSR displays' weaver, which is Direct3D 11's (vk_leia.c), needs the same two on every GPU.
+    if (g_vk.props.vendorID == 0x10de || vk_leia_installed() || cfg_bool("DKB_LEIASR_TEST"))
         vk_dlssg_device_exts(ep, ne, ext, &n_ext, EXT_MAX - 1);
-        dlssg_interop = listed(ext, n_ext, "VK_KHR_external_memory_win32") &&
-                        listed(ext, n_ext, "VK_KHR_external_semaphore_win32");
-    }
+    g_vk.has_win32_share = listed(ext, n_ext, "VK_KHR_external_memory_win32") &&
+                           listed(ext, n_ext, "VK_KHR_external_semaphore_win32");
+    const int dlssg_interop = g_vk.props.vendorID == 0x10de && g_vk.has_win32_share;
     free(ep);
     const VkPhysicalDeviceFeatures *h = &c->f2.features;
     const char *miss = NULL;
@@ -870,6 +875,7 @@ static void destroy_all(void) {
     if (g_vk.device) vk_dlss_release();
     if (g_vk.device) vk_sidecar_release();
     if (g_vk.device) vk_gtao_release();   // DKB_AO's passes (vk_gtao.c)
+    if (g_vk.device) vk_stereo_release();   // the stereoscopic 3D's depth grid (vk_stereo.c)
     if (g_vk.device) vk_fsr_destroy();   // the window scaling's passes, which FSR 3.1's RCAS shares (vk_fsr.c)
     if (g_vk.device) vk_fsr3_release();
     if (g_vk.device) vk_fsr4_release();
