@@ -1,6 +1,6 @@
 # Fork development handoff
 
-Updated 2026-12-22. Default branch: `dev`. Upstream: Lucas-blip-png/dkb-pc-recomp (`bananza`).
+Updated 2026-12-31. Default branch: `dev`. Upstream: Lucas-blip-png/dkb-pc-recomp (`bananza`).
 
 ## Fork changes
 - Reuse installed RomFS during updates.
@@ -9,6 +9,12 @@ Updated 2026-12-22. Default branch: `dev`. Upstream: Lucas-blip-png/dkb-pc-recom
 - Build workflows manual; Content guard and Installer tests remain automatic.
 - Windows Setup CI caching and single ZIP artifact: PR #5.
 - Remove redundant downloaded LLVM archive after successful assembly when extracted stamp exists: PR #6.
+
+## RenHDrum 0.9.1
+
+Issue #8 uses upstream commit `6a80e889a0071f1841a9cc9fe9fd3c2acaad5e7e`. The bridge retains DKB's live speaker volume and animation preset priority. Global trigger strength and sensitivity are live in Controls. Independent L2/R2 action strengths are applied first, then the bridge applies global strength once. Zero global strength releases force. The host attaches only player 1 to the bridge; player 2 and virtual Switch 2 pads keep their existing paths. Physical DualSense USB and Bluetooth verification remains necessary.
+
+Installer pins cover Windows x64 and Linux x64/ARM64. The bridge checks the additive ABI and struct sizes, and rejects older libraries. The existing Windows Setup workflow remains manual and its cache keys and single-directory artifact layout are unchanged.
 
 ## Windows Setup CI
 `gh workflow run dkb-setup-win-only.yml --repo byronlai99/dkb-pc-recomp-X --ref dev`

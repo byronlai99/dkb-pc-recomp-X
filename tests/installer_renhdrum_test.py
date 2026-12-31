@@ -71,6 +71,11 @@ class RenhdrumTest(unittest.TestCase):
         Handler.served = {}   # present with the pinned hash: kept, so no request is needed
         renhdrum.fetch(self.dir)
 
+    def test_upgrade_old_library(self):
+        (self.dir / "renhdrum.dll").write_bytes(b"old version")
+        renhdrum.fetch(self.dir)
+        self.assertEqual((self.dir / "renhdrum.dll").read_bytes(), BLOBS["dll"])
+
     def test_wrong_bytes_refused(self):
         Handler.served['dll'] = BLOBS['dll'][:-1] + b'!'
         with self.assertRaises(renhdrum.FetchError) as caught:
@@ -88,8 +93,14 @@ class RenhdrumTest(unittest.TestCase):
         version = re.search(r'^#define RENHDRUM_VERSION (0x[0-9a-fA-F]+)$', header.read_text(encoding='utf-8'), re.MULTILINE)
         self.assertIsNotNone(version)
         major, minor, patch = map(int, renhdrum.TAG.removeprefix('v').split('.'))
-        # the vendored header is 0.7.0; the library may be any 0.7.x patch release (docs/dkb-testing.md)
-        self.assertEqual(int(version[1], 16) >> 8, major << 8 | minor)
+        # The installer and vendored header must agree on the complete release.
+        self.assertEqual(int(version[1], 16), major << 16 | minor << 8 | patch)
+        self.assertEqual(renhdrum.WINDOWS_FILES[0][2:], (2088960, '4961f1d3d03e64c74fbb0905c4b96c677b0744475defee9678a7007993885bfc'))
+        self.assertEqual(renhdrum.LINUX_X64_FILES[0][2:], (2067688, '1f0c099bd1eab0a6c5da78a65486fbaf2d2164c90256fd4879e571d2e352d391'))
+        self.assertEqual(renhdrum.LINUX_ARM64_FILES[0][2:], (1942256, '78fb4e6afc331bb34c167445f1215692088b0eafb628809e84c189f482c7cb0c'))
+        for _, name, size, sha in renhdrum.LICENSES:
+            data = (header.parent / name.removeprefix('RenHDrum-')).read_bytes()
+            self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (size, sha))
         for url, _, size, sha in renhdrum.WINDOWS_FILES + renhdrum.LINUX_FILES:
             self.assertTrue(url.startswith('https://'))
             self.assertIn(renhdrum.TAG, url)
