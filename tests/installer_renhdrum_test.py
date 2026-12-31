@@ -15,10 +15,12 @@ import threading
 import unittest
 from pathlib import Path
 from unittest import mock
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from installer import renhdrum  # noqa: E402
+from installer import bananza, renhdrum  # noqa: E402
+from installer.runner import Context  # noqa: E402
 
 BLOBS = {'dll': b'MZ renhdrum' + bytes(range(256)) * 20, 'mit': b'Stand-in MIT.\n' * 5, 'apache': b'Stand-in Apache.\n' * 9}
 NAMES = {'dll': 'renhdrum.dll', 'mit': 'RenHDrum-LICENSE-MIT', 'apache': 'RenHDrum-LICENSE-APACHE'}
@@ -119,6 +121,31 @@ class RenhdrumTest(unittest.TestCase):
                 self.skipTest('setup fetches RenHDrum on Windows and Linux only')
         finally:
             self.pins.start()
+
+
+class RenhdrumPlanTest(unittest.TestCase):
+    def test_disabled_plan(self):
+        step = bananza.Renhdrum()
+        for supported, choice in ((True, 'off'), (False, 'on')):
+            for records in ({}, {step.id: {'key': 'old', 'files': True}}):
+                for forced in ((), (step.id,)):
+                    with self.subTest(supported=supported, choice=choice, records=records, forced=forced):
+                        ctx = Context(SimpleNamespace(release='test'), None, None, None, None,
+                                      state={'release': 'old', 'steps': records, 'renhdrum': choice})
+                        ctx.steps = [step]
+                        with mock.patch.object(bananza, 'renhdrum_platform', return_value=supported):
+                            ctx.plan(forced=forced)
+                        self.assertFalse(ctx.will_run(step.id))
+                        self.assertEqual(ctx.reasons[step.id], 'disabled')
+
+    def test_enabled_plan_without_record(self):
+        step = bananza.Renhdrum()
+        ctx = Context(SimpleNamespace(release='test'), None, None, None, None,
+                      state={'release': 'old', 'steps': {}})
+        ctx.steps = [step]
+        with mock.patch.object(bananza, 'renhdrum_platform', return_value=True):
+            ctx.plan()
+        self.assertTrue(ctx.will_run(step.id))
 
 
 if __name__ == '__main__':
