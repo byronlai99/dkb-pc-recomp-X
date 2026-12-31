@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 // Exercise the vendored bridge without a physical controller.
 #include <assert.h>
 #include <stdarg.h>
