@@ -16,6 +16,17 @@ Issue #8 uses upstream commit `6a80e889a0071f1841a9cc9fe9fd3c2acaad5e7e`. The br
 
 Installer pins cover Windows x64 and Linux x64/ARM64. The bridge checks the additive ABI and struct sizes, and rejects older libraries. The existing Windows Setup workflow remains manual and its cache keys and single-directory artifact layout are unchanged.
 
+Windows x64 verification used [run 52885740454](https://github.com/byronlai99/dkb-pc-recomp-X/actions/runs/52885740454) at
+`615f27e10132ed8b0e1ddcb9849bb56c22499c66`. The run was initiated by a temporary branch-only push trigger, removed after verification.
+The setup assembly took about 18.4 seconds. Download, unpacked toolchain, SDL and translator caches all hit. The
+Windows bridge, input action, SDL reference and installer tests passed. The uploaded artifact SHA-256 is
+`2f08f51ac69407c858d35eeace1faac766b9b0caf5a32e053d7ec47430b691a3`; its ZIP integrity and Setup executable were checked.
+
+A local Windows x64 runtime library build compiled 195 objects in 15.3 seconds using the Setup toolchain. The bridge
+loaded the pinned 0.9.1 DLL and rejected 0.7.2. No game data or physical DualSense was used. USB and Bluetooth
+haptics, speaker volume, action presets, pause/map release and hotplug still need hardware verification.
+
+
 ## Windows Setup CI
 `gh workflow run dkb-setup-win-only.yml --repo byronlai99/dkb-pc-recomp-X --ref dev`
 
