@@ -5,6 +5,8 @@ name: DKB setup Win only
 
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/renhdrum-091]
 
 permissions:
   contents: read
