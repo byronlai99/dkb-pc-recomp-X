@@ -138,12 +138,10 @@ def release_layout(root):
         dlls=(root / 'bin' / 'SDL3.dll', root / 'bin' / 'libopus-0.dll') if WIN else (root / 'bin' / 'libSDL3.so.0',),
         shader_list=root / 'data' / 'shader_list.tsv',
         ini_example=root / 'dkb.ini.example',
-        # None: the work folder goes beside the install folder (bananza.py work_folder, .dkb-setup). The launcher
-        # unpacks every release into a new versions/<tag> folder, so a work folder inside the release would start
-        # empty at each update and the generated C and objects could never be reused; the AppImage is mounted
-        # read-only, and on a Steam Deck /home is often too full for the generated C while the install folder is on
-        # the SD card.
-        temp=None,
+        # Fork default: keep Windows Setup build files beside Setup (including RAMDisk).
+        # POSIX keeps upstream's install-side cache; AppImage may be read-only.
+        # Explicit --temp still takes priority. Versioned launcher folders may lose cache on update.
+        temp=root / 'build' if WIN else None,
         sysroot=None if WIN else root / 'llvm' / 'sysroot')
 
 
