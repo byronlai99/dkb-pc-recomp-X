@@ -1,6 +1,6 @@
 # Fork development handoff
 
-Updated 2026-12-31. Default branch: `dev`. Upstream: Lucas-blip-png/dkb-pc-recomp (`bananza`).
+Updated 2027-01-01. Default branch: `dev`. Upstream: Lucas-blip-png/dkb-pc-recomp (`bananza`).
 
 ## Fork changes
 - Reuse installed RomFS during updates.
@@ -60,7 +60,17 @@ Archive inventory (2026-12-22):
 The last three legacy branches are archived by request, not certified as merged into dev. Preserve both upstream/* submission branches. Original refs have been removed.
 
 ## Local installer notes
-For a local unpacked Windows Setup on RAMDisk, release_layout in installer/layout.py can set temp=root / 'build' instead of None. This is a local customization, not a fork default. Explicit --temp takes priority. --temp alone is not a GUI option; use --dest with CLI mode. Shader translation and warmup have separate worker controls; installer --jobs does not govern them.
+Windows release_layout in installer/layout.py defaults to temp=root / 'build' if WIN else None. This is a committed fork default, including RAMDisk setups. POSIX retains the upstream default. Versioned launcher folders may lose incremental cache on update. Explicit --temp takes priority. --temp alone is not a GUI option; use --dest with CLI mode. Shader translation and warmup have separate worker controls; installer --jobs does not govern them.
 
 ## Next work
 Benchmark dev cold/warm after cache population; inspect actual artifact contents and cache transfer/assembly/upload timing before further optimization. Keep upstream changes isolated from fork-specific CI.
+
+## Upstream synchronization protection
+
+Use a three-way merge from the actual common ancestor, not a wholesale upstream tree replacement. Preserve fork-specific changes in:
+- `installer/layout.py`: Windows release-local build directory; retain upstream worker and POSIX logic.
+- `.github/workflows/dkb-setup-win-only.yml` and `dkb-cache-keepalive.yml`: manual Setup, caches, single artifact and keepalive.
+- `.github/workflows/dkb-macos.yml`, `dkb-release.yml`, `installer-tests.yml`: fork trigger policy.
+- `AGENTS.md` and `docs/fork-development.md`: fork instructions and handoff.
+
+Before updating dev, compare the proposed tree with both parents and inspect every fork-only change; verify the Windows layout default and CI settings. Do not blindly overwrite overlapping files. Upstream PR #854 was accepted via #856; retain upstream follow-up fixes. Physical Bluetooth HD haptics and adaptive triggers were confirmed on the earlier fork build; the latest upstream trigger-release fix still needs physical verification.
