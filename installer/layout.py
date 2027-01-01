@@ -143,9 +143,7 @@ def release_layout(root):
         # empty at each update and the generated C and objects could never be reused; the AppImage is mounted
         # read-only, and on a Steam Deck /home is often too full for the generated C while the install folder is on
         # the SD card.
-        # temp=None,
-        temp=root / 'build',
-
+        temp=None,
         sysroot=None if WIN else root / 'llvm' / 'sysroot')
 
 
