@@ -4,15 +4,17 @@ Updated 2027-01-01. Default branch: `dev`. Upstream: Lucas-blip-png/dkb-pc-recom
 
 ## Fork changes
 - Reuse installed RomFS during updates.
-- Independent left/right stick deadzones, live settings, both players and legacy fallback. PR #3; user verified in gameplay.
-- GUI and CLI default build workers: max(1, (os.cpu_count() or 8) * 3 // 4). Explicit --jobs retained. PR #4; Ryzen 7 5700X log confirmed 12 jobs.
 - Build workflows manual; Content guard and Installer tests remain automatic.
 - Windows Setup CI caching and single ZIP artifact: PR #5.
 - Remove redundant downloaded LLVM archive after successful assembly when extracted stamp exists: PR #6.
 
-## RenHDrum 0.9.1
+## Upstream-owned features (historical validation)
 
-Issue #8 uses upstream commit `6a80e889a0071f1841a9cc9fe9fd3c2acaad5e7e`. The bridge retains DKB's live speaker volume and animation preset priority. Global trigger strength and sensitivity are live in Controls. Independent L2/R2 action strengths are applied first, then the bridge applies global strength once. Zero global strength releases force. The host attaches only player 1 to the bridge; player 2 and virtual Switch 2 pads keep their existing paths. Physical DualSense USB and Bluetooth verification remains necessary.
+Independent stick deadzones (#809), dynamic build workers (#811), and RenHDrum 0.9.1 (#854 via #856) are merged upstream and are no longer fork-specific features. Follow upstream implementations, including memory-aware worker limits and RenHDrum follow-up fixes. Do not reapply old fork patches.
+
+### RenHDrum 0.9.1 historical validation
+
+Issue #8 uses upstream commit `6a80e889a0071f1841a9cc9fe9fd3c2acaad5e7e`. The bridge retains DKB's live speaker volume and animation preset priority. Global trigger strength and sensitivity are live in Controls. Independent L2/R2 action strengths are applied first, then the bridge applies global strength once. Zero global strength releases force. The host attaches only player 1 to the bridge; player 2 and virtual Switch 2 pads keep their existing paths. The latest upstream trigger-release fix requires physical verification.
 
 Installer pins cover Windows x64 and Linux x64/ARM64. The bridge checks the additive ABI and struct sizes, and rejects older libraries. The existing Windows Setup workflow remains manual and its cache keys and single-directory artifact layout are unchanged.
 
@@ -57,7 +59,7 @@ Archive inventory (2026-12-22):
 - `archive/feature/skip-ultrawide-layouts`
 - `archive/perf/reuse-installed-romfs-057-test`
 
-The last three legacy branches are archived by request, not certified as merged into dev. Preserve both upstream/* submission branches. Original refs have been removed.
+The last three legacy branches are archived by request, not certified as merged into dev. Merged upstream submission branches may be deleted. The RenHDrum feature history is retained at `archive/feat/renhdrum-091`. Remove obsolete active refs only after verifying ancestry or upstream acceptance.
 
 ## Local installer notes
 Windows release_layout in installer/layout.py defaults to temp=root / 'build' if WIN else None. This is a committed fork default, including RAMDisk setups. POSIX retains the upstream default. Versioned launcher folders may lose incremental cache on update. Explicit --temp takes priority. --temp alone is not a GUI option; use --dest with CLI mode. Shader translation and warmup have separate worker controls; installer --jobs does not govern them.
