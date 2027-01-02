@@ -17,7 +17,10 @@ else:
     assert build_game.JOB_MEM == 768 << 20
 assert '-fno-math-errno' in build_game.GEN_FLAGS
 assert '-fno-math-errno' in build_game.RT_FLAGS
-assert not any(flag.startswith('-DDKB_FAST_FP') for flag in build_game.GEN_FLAGS)
+if build_game.WIN and build_game.X86:
+    assert '-DDKB_FAST_FP' in build_game.GEN_FLAGS and '-DDKB_FAST_FP_RN' in build_game.GEN_FLAGS
+else:
+    assert not any(flag.startswith('-DDKB_FAST_FP') for flag in build_game.GEN_FLAGS)
 assert [name for name, _, _ in exe_size_experiment.PROFILES] == [
     'O2', 'Os', 'Oz', 'O2-ThinLTO', 'Os-ThinLTO']
 for profile, _, thin_lto in exe_size_experiment.PROFILES:
