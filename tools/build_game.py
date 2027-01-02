@@ -117,13 +117,6 @@ if DARWIN and (HOMEBREW_LLVM / 'clang').is_file():
 # On AArch64 the lowering uses GCC vector extensions and fma, both baseline there, so no -mcpu is needed.
 GEN_FLAGS = ['-O1', '-fno-strict-aliasing', '-Wno-return-type', '-Wno-unused-label', '-fvisibility=hidden']
 RT_FLAGS = ['-O2', '-g', '-Wall', '-fno-strict-aliasing']
-EXE_SIZE_EXPERIMENTS = {
-    'A': 'baseline: generated C O1, runtime O2 -g',
-    'B': 'A + strip debug information',
-    'C': 'B + function/data sections and garbage collection',
-    'D': 'C + safe identical code folding',
-    'E': 'D + generated C O2',
-}
 X86 = platform.machine().lower() in ('x86_64', 'amd64')   # -march is chosen after the options (host_march)
 if WIN:
     # _WIN32_WINNT: Windows 10, the port's minimum. MSYS2's headers default to it, llvm-mingw's (the release toolchain)
@@ -132,6 +125,11 @@ if WIN:
     # -Xlinker passes the map path as one argument; -Wl, would split it at any comma in the build dir path
     LINK_FLAGS = ['-fuse-ld=lld', '-Wl,--stack,16777216', '-Xlinker', '"--Map=$builddir/dkb.map"']   # the map feeds tools/prof_report.py
     LINK_LIBS = ['-lpsapi', '-lbcrypt', '-lruntimeobject', '-lole32', '-lvulkan-1', '-luser32', '-lgdi32', '-ldwmapi', '-limm32', '-lwinmm', '-lSDL3', '-lopus', '-l:libvpx.a', '-l:libzstd.a', '-l:libstdc++.a', '-l:libwinpthread.a']   # Vulkan back end; libvpx static (movies); libzstd static (resolution.c)
+    if X86:
+        GEN_FLAGS[GEN_FLAGS.index('-O1')] = '-O2'
+        GEN_FLAGS.extend(['-ffunction-sections', '-fdata-sections'])
+        RT_FLAGS.extend(['-ffunction-sections', '-fdata-sections'])
+        LINK_FLAGS.extend(['-Wl,--strip-debug', '-Wl,--gc-sections', '-Wl,--icf=safe'])
     VMA_INCLUDE = UCRT.parent / 'include' / 'vma'   # vk_mem_alloc.h; MSYS2 package vulkan-memory-allocator
 else:
     # -no-pie: the lifted modules' function tables (hundreds of thousands of pointers) need no load-time relocation.
@@ -214,7 +212,7 @@ def display_version(version, expected):
 GiB = 1 << 30
 # Peak commit of one compile, 1.2.1 at -O1 (2026-10-20): 120-180 MiB per ~3 MiB chunk, 568 MiB for main_table.c
 # (295k-entry tables). 768 MiB leaves headroom for the largest file.
-JOB_MEM = 768 << 20
+JOB_MEM = (1536 if WIN and platform.machine().lower() in ('x86_64', 'amd64') else 768) << 20
 MEM_BUDGET = 50 * GiB  # total for all compile jobs
 
 
@@ -341,29 +339,6 @@ def compiler_id(clang, sysroot=None):
         for f in sorted(p for p in sysroot.rglob('*') if p.is_file()):
             h.update(f'{f.relative_to(sysroot).as_posix()} {f.stat().st_size}\n'.encode())
     return h.hexdigest()[:16]
-
-
-def configure_exe_size_experiment(profile):
-    """Apply one isolated Windows x64 EXE-size profile to the build command flags."""
-    global GEN_FLAGS, RT_FLAGS, LINK_FLAGS
-    if profile not in EXE_SIZE_EXPERIMENTS:
-        raise ValueError(f'unknown EXE-size experiment {profile!r}')
-    if not WIN:
-        raise ValueError('EXE-size experiment profiles are for Windows x64 PE builds')
-    GEN_FLAGS = list(GEN_FLAGS)
-    RT_FLAGS = list(RT_FLAGS)
-    LINK_FLAGS = list(LINK_FLAGS)
-    if profile == 'A':
-        return
-    LINK_FLAGS.append('-Wl,--strip-debug')
-    if profile in ('C', 'D', 'E'):
-        GEN_FLAGS += ['-ffunction-sections', '-fdata-sections']
-        RT_FLAGS += ['-ffunction-sections', '-fdata-sections']
-        LINK_FLAGS.append('-Wl,--gc-sections')
-    if profile in ('D', 'E'):
-        LINK_FLAGS.append('-Wl,--icf=safe')
-    if profile == 'E':
-        GEN_FLAGS[GEN_FLAGS.index('-O1')] = '-O2'
 
 
 def copy_romfs_patches(version, out):
@@ -1001,20 +976,9 @@ def main():
     ap.add_argument('--march', choices=('auto', 'v2', 'v3'), default='auto',
                     help='x86-64 level of the generated code and the runtime: v3 needs AVX2/FMA/BMI2, v2 only SSE4.2 '
                          '(default auto: v3 when this CPU has it)')
-    ap.add_argument('--exe-size-experiment', choices=tuple(EXE_SIZE_EXPERIMENTS),
-                    help='Windows x64 PE experiment profile: A baseline; B strip debug; C B plus function/data sections '
-                         'and GC; D C plus ICF safe; E D plus generated C O2')
     ap.add_argument('--expected', type=Path,
                     help='expected hashes (default tools/data/expected-<display version>.json)')
     args = ap.parse_args()
-
-    if args.exe_size_experiment:
-        try:
-            configure_exe_size_experiment(args.exe_size_experiment)
-        except ValueError as error:
-            ap.error(str(error))
-        print(f'EXE-size experiment {args.exe_size_experiment}: '
-              f'{EXE_SIZE_EXPERIMENTS[args.exe_size_experiment]}')
 
     gen = (args.gen or ROOT / 'generated' / args.version).resolve()
     out = (args.out or ROOT / 'build' / args.version).resolve()
@@ -1096,7 +1060,7 @@ def main():
 
     cpus = os.cpu_count() or 1
     budget = min(MEM_BUDGET, int(total_ram() * 0.8))
-    jobs = args.jobs or max(1, min(cpus, budget // JOB_MEM))
+    jobs = max(1, min(args.jobs or cpus, budget // JOB_MEM))
     added = read_mod_modules(gen)
     hashes = {**hashes, **added}
     missing = [n for n in names if n not in hashes]

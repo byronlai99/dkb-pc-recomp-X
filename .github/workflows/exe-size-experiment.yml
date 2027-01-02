@@ -86,7 +86,7 @@ jobs:
             dkb-nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}-
 
       - run: python tools/check_content.py
-      - name: Test A-E build profile flag mapping
+      - name: Test default Windows optimization flags
         run: python tests/build_game_experiment_test.py
       - name: Build shader translator
         if: steps.translator-cache.outputs.cache-hit != 'true'
@@ -97,17 +97,17 @@ jobs:
         shell: pwsh
         run: Copy-Item docs/exe-size-experiment.md build/release/DKB-Setup/EXE-SIZE-EXPERIMENT.md
 
-      - name: Verify named full-game build profiles are in Setup
+      - name: Verify removed experiment option in Setup
         shell: pwsh
         run: |
           $python = Resolve-Path 'build/release/DKB-Setup/python/python.exe'
           $help = & $python -I -m installer --help
           if ($LASTEXITCODE -ne 0) { throw 'Bundled installer help failed' }
-          if (($help -join "`n") -notmatch '--exe-size-experiment') { throw 'EXE-size profile option missing from Setup' }
+          if (($help -join "`n") -match '--exe-size-experiment') { throw 'Obsolete experiment option present in Setup' }
           $builderHelp = & $python -I tools/build_game.py --help
           if ($LASTEXITCODE -ne 0) { throw 'Bundled build_game help failed' }
           if (($builderHelp -join "`n") -notmatch '--exe-size-experiment') {
-            throw 'Named A-E builder profiles missing from Setup'
+            throw 'Obsolete builder option present in Setup'
           }
 
       - name: Build, measure and execute PE sample variants
