@@ -147,12 +147,25 @@ jobs:
         shell: pwsh
         run: |
           $setup = (Resolve-Path 'build/release/DKB-Setup/DKB-Setup.exe').Path
+          $pythonw = (Resolve-Path 'build/release/DKB-Setup/python/pythonw.exe').Path
           function Test-SetupStartup([string[]]$arguments) {
-            $proc = Start-Process -FilePath $setup -ArgumentList $arguments -PassThru
+            $started = Get-Date
+            $launcher = Start-Process -FilePath $setup -ArgumentList $arguments -PassThru
+            # The native Setup launcher intentionally exits after creating the detached pythonw GUI process.
+            $gui = $null
+            for ($attempt = 0; $attempt -lt 20 -and -not $gui; $attempt++) {
+              Start-Sleep -Milliseconds 500
+              $gui = Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe'" |
+                Where-Object { $_.ExecutablePath -eq $pythonw -and $_.CommandLine -match 'installer\.gui' }
+            }
+            if (-not $gui) {
+              $launcher.Refresh()
+              throw "Setup did not leave a GUI process running for args '$arguments' (launcher exit $($launcher.ExitCode))"
+            }
             Start-Sleep -Seconds 5
-            $proc.Refresh()
-            if ($proc.HasExited) { throw "Setup GUI exited during startup with args: $arguments" }
-            Stop-Process -Id $proc.Id -Force
+            $gui = Get-CimInstance Win32_Process -Filter "ProcessId = $($gui.ProcessId)"
+            if (-not $gui) { throw "Setup GUI exited during startup with args: $arguments" }
+            Stop-Process -Id $gui.ProcessId -Force
           }
           Test-SetupStartup -arguments @()
           Test-SetupStartup -arguments @('--temp', (Join-Path $env:RUNNER_TEMP 'dkb-setup-test-temp'))
