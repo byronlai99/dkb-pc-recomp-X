@@ -1060,9 +1060,7 @@ def main():
 
     cpus = os.cpu_count() or 1
     budget = min(MEM_BUDGET, int(total_ram() * 0.8))
-    # Generated C at O2 has a higher peak per chunk than O1. Reserve twice the measured baseline estimate per worker.
-    job_mem = JOB_MEM * 2 if '-O2' in GEN_FLAGS else JOB_MEM
-    jobs = max(1, min(args.jobs or cpus, budget // job_mem))
+    jobs = max(1, min(args.jobs or cpus, budget // JOB_MEM))
     added = read_mod_modules(gen)
     hashes = {**hashes, **added}
     missing = [n for n in names if n not in hashes]
