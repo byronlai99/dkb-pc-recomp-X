@@ -2,6 +2,13 @@
 
 Static recompilation of *Donkey Kong Bananza* (Switch 2, ARM64, base 1.0.0) into a native Windows x86-64 exe with a Vulkan renderer, built on TotK Recomp (*Tears of the Kingdom*, Switch 1). Most of the lifter, host and Vulkan back end is TotK Recomp's; the Bananza-specific parts are the NVN 2 front end (`runtime/nvn_api_nvn2.c` and the NVN 2 paths in `runtime/gfx_shader.c`), the Ampere shader lowering (`runtime/nvn2_lower.cpp`, `runtime/third_party/eglantine/`) and the `nn::codec` movie decoder (`runtime/ov_codec.c`). Design: [docs/architecture.md](docs/architecture.md). Plan: [docs/bananza-plan.md](docs/bananza-plan.md). Shader notes: [docs/bananza-shaders.md](docs/bananza-shaders.md). Toolchain, build commands and tests: [docs/building.md](docs/building.md). Running and testing Bananza: [docs/dkb-testing.md](docs/dkb-testing.md).
 
+## Mandatory test efficiency
+
+- Run only tests relevant to actual changes and required acceptance criteria. Reuse valid prior results and caches; do not rerun unaffected suites, rejected candidates, or identical builds without new evidence.
+- Use targeted regression and differential checks first. Screen optimization candidates with small fixtures before expanding validation. Do not run all Tier 0 or SIMD/Atomic matrices after every small edit.
+- Batch changes and perform one final relevant verification cycle. Keep Windows hosted CI focused on Setup packaging and necessary smoke checks; run relevant differential tests in the dedicated cloud environment. Never remove meaningful coverage or bypass required checks to save time.
+- Write GitHub issue titles, bodies, progress comments and acceptance reports in Simplified Chinese; preserve technical identifiers and links. Code and commit messages remain English.
+
 ## Mandatory fork execution model
 
 - Cloud Codex develops and tests the Builder, installer, lifter and runtime. GitHub-hosted Windows x64 Actions builds and verifies the Windows Setup package. Do not use a self-hosted or player-PC runner for this repository.
