@@ -8,6 +8,10 @@ on:
         description: 'Run full Windows differential suite (slow)'
         type: boolean
         default: false
+      pe_matrix:
+        description: 'Run PE size comparison matrix'
+        type: boolean
+        default: false
   push:
     branches: [experiment/exe-size]
     paths:
@@ -184,6 +188,7 @@ jobs:
           Test-SetupStartup -arguments @('--temp', (Join-Path $env:RUNNER_TEMP 'dkb-setup-test-temp'))
 
       - name: Build, measure and execute PE sample variants
+        if: github.event_name == 'workflow_dispatch' && inputs.pe_matrix
         shell: pwsh
         run: |
           $toolchain = Resolve-Path 'build/release/DKB-Setup/llvm'
