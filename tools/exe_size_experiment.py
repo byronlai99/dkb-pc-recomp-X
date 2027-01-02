@@ -213,6 +213,8 @@ def main():
               f"compile {compile_seconds:.3f}s; link {link_seconds:.3f}s; "
               f"runtime median {rows[-1]['runtime_median_seconds']:.4f}s{compile_peak_display}{link_peak_display}; PASS")
     metadata = {'revision': revision, 'clang_version': compiler_version,
+                'toolchain_workflow_run_id': os.environ.get('DKB_EXE_SIZE_TOOLCHAIN_RUN_ID',
+                                                             os.environ.get('GITHUB_RUN_ID')),
                 'sample_sha256': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}}
     (out / 'report.json').write_text(json.dumps({'metadata': metadata, 'profiles': rows}, indent=2), encoding='utf-8')
     report = report_markdown(rows, metadata)

@@ -1,0 +1,57 @@
+name: Windows x64 PE size candidate screen
+
+on:
+  workflow_dispatch:
+    inputs:
+      setup_run_id:
+        description: 'Successful Windows Setup run whose bundled LLVM toolchain should be reused'
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  pe-candidates:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Download the verified Setup toolchain
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.setup_run_id }}
+          path: build/reused-setup-artifact
+      - name: Build, measure and execute PE sample candidates
+        shell: pwsh
+        env:
+          DKB_EXE_SIZE_TOOLCHAIN_RUN_ID: ${{ inputs.setup_run_id }}
+        run: |
+          $clang = Get-ChildItem 'build/reused-setup-artifact' -Filter 'clang.exe' -File -Recurse |
+            Where-Object { $_.FullName -match '[\\/]llvm[\\/]bin[\\/]clang\.exe$' } |
+            Select-Object -First 1
+          if (-not $clang) { throw 'The selected Setup artifact does not contain llvm/bin/clang.exe' }
+          $clangxx = Join-Path $clang.DirectoryName 'clang++.exe'
+          if (-not (Test-Path $clangxx)) { throw 'The selected Setup artifact does not contain llvm/bin/clang++.exe' }
+          python tools/exe_size_experiment.py --clang $clang.FullName --clangxx $clangxx --out build/exe-size-experiment
+          if ($LASTEXITCODE -ne 0) { throw 'PE sample candidate screen failed' }
+          Get-Content build/exe-size-experiment/report.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-x64-PE-candidates-${{ github.sha }}
+          path: |
+            build/exe-size-experiment/report.json
+            build/exe-size-experiment/report.md
+            build/exe-size-experiment/*/sample.exe
+            build/exe-size-experiment/*/link.log
+          if-no-files-found: error
+          compression-level: 3
