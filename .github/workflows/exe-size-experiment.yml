@@ -18,7 +18,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [experiment/exe-size]
+    branches: [experiment/exe-size-fast-fp]
     paths:
       - '.github/workflows/exe-size-experiment.yml'
       - 'docs/exe-size-experiment.md'
