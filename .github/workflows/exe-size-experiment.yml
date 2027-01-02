@@ -1,0 +1,123 @@
+name: Windows x64 EXE size experiment
+
+# Manual only. The sample contains no game data and its measurements are not full-game results.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exe-size-experiment-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      # Exact cache paths/keys used by dkb-setup-win-only.yml for LLVM/Clang/LLD/Ninja.
+      - name: Cache pinned release downloads
+        uses: actions/cache@v4
+        with:
+          path: toolchain/release-dl
+          key: dkb-win-downloads-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py') }}
+          restore-keys: |
+            dkb-win-downloads-v2-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache unpacked pinned tools and Python wheels
+        uses: actions/cache@v4
+        with:
+          path: |
+            toolchain/release-work/llvm-mingw
+            toolchain/release-work/tcltk
+            toolchain/uv-cache
+          key: dkb-win-unpacked-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py', 'tools/requirements-installer.txt') }}
+      - name: Cache SDL3 with libusb
+        uses: actions/cache@v4
+        with:
+          path: |
+            toolchain/release-work/sdl3-libusb/install
+            toolchain/release-work/sdl3-libusb/.built
+          key: dkb-win-sdl3-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/make_release.py') }}
+
+      - name: Detect SDK version
+        id: sdk
+        shell: pwsh
+        run: |
+          "version=$(dotnet --version)" >> $env:GITHUB_OUTPUT
+      - name: Cache shader translator
+        id: translator-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/xlate/dkb_xlate.exe
+            build/xlate/dkb_xlate.id
+          key: dkb-xlate-win-v2-${{ runner.arch }}-${{ steps.sdk.outputs.version }}-${{ hashFiles('tools/build_xlate.py', 'tools/xlate/**', 'tools/vendor/ryujinx/**') }}
+      - name: Cache NuGet packages for translator rebuilds
+        if: steps.translator-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: dkb-nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}-${{ hashFiles('tools/xlate/**', 'tools/vendor/ryujinx/**/*.csproj', 'tools/vendor/ryujinx/**/*.props', 'tools/vendor/ryujinx/**/*.targets') }}
+          restore-keys: |
+            dkb-nuget-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.sdk.outputs.version }}-
+
+      - run: python tools/check_content.py
+      - name: Test A-E build profile flag mapping
+        run: python tests/build_game_experiment_test.py
+      - name: Build shader translator
+        if: steps.translator-cache.outputs.cache-hit != 'true'
+        run: python tools/build_xlate.py
+      - name: Assemble experimental Windows Builder/Setup
+        run: python tools/make_release.py --game dkb
+      - name: Add experiment instructions to Builder/Setup
+        shell: pwsh
+        run: Copy-Item docs/exe-size-experiment.md build/release/DKB-Setup/EXE-SIZE-EXPERIMENT.md
+
+      - name: Verify named full-game build profiles are in Setup
+        shell: pwsh
+        run: |
+          $python = Resolve-Path 'build/release/DKB-Setup/python/python.exe'
+          $help = & $python -I -m installer --help
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled installer help failed' }
+          if (($help -join "`n") -notmatch '--exe-size-experiment') { throw 'EXE-size profile option missing from Setup' }
+          $builderHelp = & $python -I tools/build_game.py --help
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled build_game help failed' }
+          if (($builderHelp -join "`n") -notmatch '--exe-size-experiment') {
+            throw 'Named A-E builder profiles missing from Setup'
+          }
+
+      - name: Build, measure and execute PE sample variants
+        shell: pwsh
+        run: |
+          $toolchain = Resolve-Path 'build/release/DKB-Setup/llvm'
+          $env:PATH = "$toolchain/bin;$env:PATH"
+          python tools/exe_size_experiment.py --clang "$toolchain/bin/clang.exe" --clangxx "$toolchain/bin/clang++.exe" --out build/exe-size-experiment
+          if ($LASTEXITCODE -ne 0) { throw 'PE sample matrix failed' }
+          Get-Content build/exe-size-experiment/report.md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-x64-EXE-size-experiment-${{ github.sha }}
+          path: |
+            build/exe-size-experiment/report.json
+            build/exe-size-experiment/report.md
+            build/exe-size-experiment/*/sample.exe
+            build/exe-size-experiment/*/link.log
+            build/release/DKB-Setup/
+          include-hidden-files: true
+          compression-level: 3
+          if-no-files-found: error

@@ -207,6 +207,9 @@ def main(argv=None):
                     help='copy a mod .zip into <dest>/mods/ and unpack it (repeatable); nothing is rebuilt')
     ap.add_argument('--jobs', type=int, default=layouts.default_jobs(),
                     help='Bananza worker limit (default: 75%% of the logical processors, as far as the memory allows)')
+    ap.add_argument('--exe-size-experiment', choices=('A', 'B', 'C', 'D', 'E'), default='A',
+                    help='Windows x64 only: A baseline, B strip debug, C B + function/data sections and GC, '
+                         'D C + ICF safe, E D + generated C O2')
     ap.add_argument('--no-update-check', action='store_true',
                     help='do not ask GitHub for a newer release (also DKB_NO_UPDATE_CHECK=1)')
     args = ap.parse_args(argv)

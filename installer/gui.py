@@ -1882,6 +1882,7 @@ def play_now(dest, layout=None):
 # arguments, so a frontend that passes one of these gets `python -m installer` (cli.py) with the whole command line
 # instead of a window that rejects it (#402).
 CLI_OPTIONS = ('--dest', '--source', '--prepare', '--nup', '--exefs', '--romfs', '--keys', '--update', '--dlc', '--verify', '--clean',
+               '--exe-size-experiment',
                '--uninstall', '--fsr4fi-pack')
 
 

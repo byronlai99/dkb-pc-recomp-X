@@ -1416,6 +1416,7 @@ class Compile(Step):
         lib = prebuilt_runtime(ctx.layout)
         return digest(ctx.keys['lift'], source_key(ctx.layout, 'runtime', 'tools/build_game.py', 'tools/romfs_index.py'),
                       str(ctx.layout.llvm), str(ctx.layout.deps),
+                      getattr(ctx.options, 'exe_size_experiment', 'A'),
                       sha256(ctx.layout.clang), sha256(ctx.layout.ninja),
                       tree_key(ctx.layout.deps) if ctx.layout.deps else 'system-libraries',
                       [(str(p), sha256(p)) for p in ctx.layout.dlls],
@@ -1442,6 +1443,9 @@ class Compile(Step):
                 '--modules', ','.join(['main', *added, 'sdk']), '--exefs', ctx.dest / 'exefs', '--romfs', ctx.dest / 'romfs',
                 '--profile', ctx.dest / 'profile', '--runtime', ctx.layout.runtime, '--toolchain', ctx.layout.llvm,
                 '--ninja', ctx.layout.ninja, '--jobs', ctx.options.jobs, '--full-build', '--stage-runtime']
+        profile = getattr(ctx.options, 'exe_size_experiment', 'A')
+        if profile != 'A':
+            args += ['--exe-size-experiment', profile]
         lib = prebuilt_runtime(ctx.layout)
         if lib:
             args += ['--runtime-lib', lib]
