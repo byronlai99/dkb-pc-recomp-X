@@ -129,7 +129,7 @@ if WIN:
         GEN_FLAGS[GEN_FLAGS.index('-O1')] = '-Os'
         GEN_FLAGS.extend(['-ffunction-sections', '-fdata-sections', '-flto=thin', '-mllvm', '-enable-machine-outliner=always', '-fno-inline-functions', '-DDKB_FAST_FP', '-DDKB_FAST_FP_RN'])
         RT_FLAGS.extend(['-ffunction-sections', '-fdata-sections'])
-        LINK_FLAGS.extend(['-Wl,--strip-debug', '-Wl,--gc-sections', '-Wl,--icf=safe', '-flto=thin', '-Wl,--thinlto-jobs=4'])
+        LINK_FLAGS.extend(['-Wl,--strip-debug', '-Wl,--gc-sections', '-Wl,--icf=safe', '-flto=thin', '-Wl,--thinlto-jobs=12'])
     VMA_INCLUDE = UCRT.parent / 'include' / 'vma'   # vk_mem_alloc.h; MSYS2 package vulkan-memory-allocator
 else:
     # -no-pie: the lifted modules' function tables (hundreds of thousands of pointers) need no load-time relocation.
