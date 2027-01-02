@@ -102,7 +102,7 @@ jobs:
         run: python tests/build_game_experiment_test.py
       - name: Install BFM differential dependency
         if: github.event_name != 'workflow_dispatch' || !inputs.full_differential
-        run: python -m pip install unicorn==2.1.4
+        run: python -m pip install unicorn==2.1.4 capstone==5.0.9
       - name: Install full differential test dependencies
         if: github.event_name == 'workflow_dispatch' && inputs.full_differential
         run: python -m pip install numpy==2.5.4 unicorn==2.1.4 capstone==5.0.9
