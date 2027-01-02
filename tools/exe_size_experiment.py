@@ -73,7 +73,7 @@ def report_markdown(rows, metadata):
         '',
         f"Source revision: `{metadata['revision']}`; compiler: `{metadata['clang_version']}`",
         '',
-        '| Profile | Change | EXE bytes | Δ vs A | Compile s | Link s | PE SizeOfImage | Raw sections | Virtual sections | Runtime check |',
+        '| Profile | Change | EXE bytes | Change vs A | Compile s | Link s | PE SizeOfImage | Raw sections | Virtual sections | Runtime check |',
         '|---|---|---:|---:|---:|---:|---:|---:|---:|---|',
     ]
     for row in rows:
