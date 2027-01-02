@@ -82,7 +82,7 @@ def report_markdown(rows, metadata):
                      f"{row['compile_seconds']:.3f} | {row['link_seconds']:.3f} | {row['pe']['image_size']} | "
                      f"{row['pe']['raw_section_bytes']} | {row['pe']['virtual_section_bytes']} | PASS |")
     lines += ['', 'Every EXE executed on the Windows x64 runner and returned success. LLD link errors fail the run; flags are not ignored.',
-              'ICF evidence is recorded per link in the adjacent linker logs. Full-game size, gameplay and map smoothness are not measured here.', '']
+              'Exact generated/runtime/link flags are recorded in report.json. Full-game size, gameplay and map smoothness are not measured here.', '']
     return '\n'.join(lines)
 
 
@@ -119,7 +119,7 @@ def main():
             rtflags += ['-ffunction-sections', '-fdata-sections']
             ldflags.append('-Wl,--gc-sections')
         if profile in ('D', 'E'):
-            ldflags += ['-Wl,--icf=safe', '-Wl,--print-icf-sections']
+            ldflags.append('-Wl,--icf=safe')
         generated_obj, runtime_obj = folder / 'generated.o', folder / 'runtime.o'
         compile_seconds = 0.0
         for compiler, source, obj, flags, extra in (
