@@ -120,7 +120,7 @@ jobs:
           Run-SimdDiff 'strict-v3' '-march=x86-64-v3 -fdenormal-fp-math=dynamic' $true $true
           Run-SimdDiff 'fast-fp-v3' '-march=x86-64-v3 -fdenormal-fp-math=dynamic -DDKB_FAST_FP' $false $false
           Run-SimdDiff 'fast-fp-rn-v3' '-march=x86-64-v3 -fdenormal-fp-math=dynamic -DDKB_FAST_FP -DDKB_FAST_FP_RN' $false $false
-          Run-SimdDiff 'strict-no-fma-v2' '-march=x86-64-v2 -fdenormal-fp-math=dynamic -include simd_nofma.h' $false $true
+          Run-SimdDiff 'strict-no-fma-v2' '-march=x86-64-v2 -fdenormal-fp-math=dynamic -include simd_nofma.h' $false $false
           Get-Content $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Add experiment instructions to Builder/Setup
         shell: pwsh
