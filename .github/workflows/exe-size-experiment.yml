@@ -104,9 +104,9 @@ jobs:
           $help = & $python -I -m installer --help
           if ($LASTEXITCODE -ne 0) { throw 'Bundled installer help failed' }
           if (($help -join "`n") -match '--exe-size-experiment') { throw 'Obsolete experiment option present in Setup' }
-          $builderHelp = & $python -I tools/build_game.py --help
+          $builderHelp = & $python -I build/release/DKB-Setup/tools/build_game.py --help
           if ($LASTEXITCODE -ne 0) { throw 'Bundled build_game help failed' }
-          if (($builderHelp -join "`n") -notmatch '--exe-size-experiment') {
+          if (($builderHelp -join "`n") -match '--exe-size-experiment') {
             throw 'Obsolete builder option present in Setup'
           }
 
