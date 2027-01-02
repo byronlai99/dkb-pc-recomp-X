@@ -6,7 +6,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import build_game
 import exe_size_experiment
 if build_game.WIN and build_game.X86:
-    assert '-O2' in build_game.GEN_FLAGS and '-O1' not in build_game.GEN_FLAGS
+    assert '-Os' in build_game.GEN_FLAGS and '-O1' not in build_game.GEN_FLAGS
     for flags in (build_game.GEN_FLAGS, build_game.RT_FLAGS):
         assert '-ffunction-sections' in flags and '-fdata-sections' in flags
     for flag in ('-Wl,--strip-debug', '-Wl,--gc-sections', '-Wl,--icf=safe'):
