@@ -2,6 +2,15 @@
 
 Static recompilation of *Donkey Kong Bananza* (Switch 2, ARM64, base 1.0.0) into a native Windows x86-64 exe with a Vulkan renderer, built on TotK Recomp (*Tears of the Kingdom*, Switch 1). Most of the lifter, host and Vulkan back end is TotK Recomp's; the Bananza-specific parts are the NVN 2 front end (`runtime/nvn_api_nvn2.c` and the NVN 2 paths in `runtime/gfx_shader.c`), the Ampere shader lowering (`runtime/nvn2_lower.cpp`, `runtime/third_party/eglantine/`) and the `nn::codec` movie decoder (`runtime/ov_codec.c`). Design: [docs/architecture.md](docs/architecture.md). Plan: [docs/bananza-plan.md](docs/bananza-plan.md). Shader notes: [docs/bananza-shaders.md](docs/bananza-shaders.md). Toolchain, build commands and tests: [docs/building.md](docs/building.md). Running and testing Bananza: [docs/dkb-testing.md](docs/dkb-testing.md).
 
+## Mandatory fork execution model
+
+- Cloud Codex develops and tests the Builder, installer, lifter and runtime. GitHub-hosted Windows x64 Actions builds and verifies the Windows Setup package. Do not use a self-hosted or player-PC runner for this repository.
+- The player runs Setup on their own PC. Extraction, generated game C, final game executable compilation, shader preparation and physical gameplay validation happen there.
+- Cloud tasks must not require ROM, ExeFS, keys, generated game C, game EXE, shader cache, physical controller or gaming GPU. Their absence is expected, not a blocker for Builder development or Setup delivery. Never upload game-derived inputs to CI.
+- Use game-independent fixtures, differential tests, runtime compile gates and installer tests as applicable. For Windows-specific checks use the existing hosted Windows Setup workflow and targeted tests. A successful Setup artifact is the Windows build deliverable, not a compiled game EXE.
+- Full-game size, FPS, map smoothness and physical controller measurements are player-side follow-up; report them as pending until actually measured. Do not stop cloud implementation merely because these measurements are unavailable.
+- These project-specific rules override conflicting generic local-build, game-export and runtime-verification instructions below. Cloud workspace tests are not tests on the player's PC. Report results in the relevant GitHub issue.
+
 ## Game content boundary
 
 This repository is public. Game data lives outside it and every derived file stays in ignored folders.
@@ -39,7 +48,7 @@ Code, comments, docs and commit messages are in English. Commit messages are pla
 
 ---
 
-The following shared development guidelines apply where compatible with project-specific rules. Godot-specific steps do not apply to this project; use its existing native runtime and installer build procedures instead. Work in the cloud workspace when requested. Do not publish releases or submit upstream PRs without approval.
+The following shared development guidelines apply where compatible with project-specific rules. Godot-specific steps do not apply to this project; use its existing native runtime and installer build procedures instead. Work in the cloud workspace; Windows packaging runs on GitHub-hosted Actions. Do not publish releases or submit upstream PRs without approval.
 
 # Autonomous Development and CI Repair
 
@@ -77,9 +86,9 @@ The following shared development guidelines apply where compatible with project-
 - Use deterministic scripts for repetitive build, test, log, and artifact checks.
 - Never skip necessary work, tests, or verification merely to save tokens or usage.
 
-## 4. Local Build and Test Workflow
+## 4. Cloud Workspace Build and Test Workflow
 
-- Prefer local compilation, incremental builds, and runtime verification when the required tools are available.
+- Prefer game-independent compilation, incremental builds and automated verification in the cloud workspace.
 - Reuse valid build caches, imported assets, dependencies, and export templates.
 - Avoid clean builds unless needed to resolve a confirmed issue or required for reliable verification.
 - Run targeted tests during development and the complete relevant test suite before pushing.
@@ -94,7 +103,7 @@ The following shared development guidelines apply where compatible with project-
 - Use screenshots, runtime logs, and reproducible test scenarios to inspect missing assets, black screens, clipping, incorrect animations, and rendering defects.
 - Verify affected resolutions, zoom levels, and gameplay states as required by the task.
 - Do not assume a successful build or headless test proves visual correctness.
-- For game changes, export a Windows EXE using the existing project configuration and verify that the artifact exists and is nonempty.
+- For changes requiring Windows delivery, build the Windows Setup artifact using the existing hosted workflow and verify it exists and is nonempty; never require a compiled game EXE in cloud.
 - Run available startup and smoke tests against the relevant build. Do not claim native Windows or visual verification if it could not actually be performed.
 - Reuse existing valid assets and artifacts when their provenance matches the required source revision.
 
@@ -134,11 +143,11 @@ The following shared development guidelines apply where compatible with project-
 Provide a concise report containing the applicable items:
 
 - Implemented changes and acceptance criteria results.
-- Local test results.
+- Cloud workspace test results.
 - Runtime and visual verification results.
 - Final commit SHA and branch.
 - Required CI results and run links.
-- Windows EXE or other build artifact location.
+- Windows Setup or other applicable build artifact location.
 - Remaining limitations or unverified behavior.
 
 Never report success before verification. Correctness, stability, security, and complete delivery take priority over token efficiency.
