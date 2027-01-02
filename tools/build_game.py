@@ -127,9 +127,9 @@ if WIN:
     LINK_LIBS = ['-lpsapi', '-lbcrypt', '-lruntimeobject', '-lole32', '-lvulkan-1', '-luser32', '-lgdi32', '-ldwmapi', '-limm32', '-lwinmm', '-lSDL3', '-lopus', '-l:libvpx.a', '-l:libzstd.a', '-l:libstdc++.a', '-l:libwinpthread.a']   # Vulkan back end; libvpx static (movies); libzstd static (resolution.c)
     if X86:
         GEN_FLAGS[GEN_FLAGS.index('-O1')] = '-Os'
-        GEN_FLAGS.extend(['-ffunction-sections', '-fdata-sections'])
+        GEN_FLAGS.extend(['-ffunction-sections', '-fdata-sections', '-flto=thin', '-mllvm', '-enable-machine-outliner=always', '-fno-inline-functions'])
         RT_FLAGS.extend(['-ffunction-sections', '-fdata-sections'])
-        LINK_FLAGS.extend(['-Wl,--strip-debug', '-Wl,--gc-sections', '-Wl,--icf=safe'])
+        LINK_FLAGS.extend(['-Wl,--strip-debug', '-Wl,--gc-sections', '-Wl,--icf=safe', '-flto=thin', '-Wl,--thinlto-jobs=4'])
     VMA_INCLUDE = UCRT.parent / 'include' / 'vma'   # vk_mem_alloc.h; MSYS2 package vulkan-memory-allocator
 else:
     # -no-pie: the lifted modules' function tables (hundreds of thousands of pointers) need no load-time relocation.
