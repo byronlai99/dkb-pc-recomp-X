@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / 'tests' / 'fixtures' / 'exe-size'
-PROFILES = ('A', 'B', 'C', 'D', 'E')
+PROFILES = ('A', 'B', 'C', 'D', 'E', 'F')
 
 
 def generated_expected(seed=17):
@@ -109,17 +109,20 @@ def main():
     for profile in PROFILES:
         folder = out / profile
         folder.mkdir(parents=True, exist_ok=True)
-        gen_opt = '-O2' if profile == 'E' else '-O1'
+        gen_opt = '-O2' if profile in ('E', 'F') else '-O1'
         cflags = [gen_opt, '-fno-strict-aliasing', '-Wno-unused-label', '-fvisibility=hidden']
         rtflags = ['-O2', '-g', '-Wall', '-fno-strict-aliasing']
+        if profile == 'F':
+            cflags.append('-fno-math-errno')
+            rtflags.append('-fno-math-errno')
         ldflags = ['-fuse-ld=lld']
         if profile != 'A':
             ldflags.append('-Wl,--strip-debug')
-        if profile in ('C', 'D', 'E'):
+        if profile in ('C', 'D', 'E', 'F'):
             cflags += ['-ffunction-sections', '-fdata-sections']
             rtflags += ['-ffunction-sections', '-fdata-sections']
             ldflags.append('-Wl,--gc-sections')
-        if profile in ('D', 'E'):
+        if profile in ('D', 'E', 'F'):
             ldflags.append('-Wl,--icf=safe')
         generated_obj, runtime_obj = folder / 'generated.o', folder / 'runtime.o'
         compile_seconds = 0.0
@@ -147,7 +150,8 @@ def main():
         rows.append({
             'profile': profile,
             'description': {'A': 'baseline', 'B': 'strip debug', 'C': 'B + sections/GC',
-                            'D': 'C + ICF safe', 'E': 'D + generated C O2'}[profile],
+                            'D': 'C + ICF safe', 'E': 'D + generated C O2',
+                            'F': 'E + -fno-math-errno'}[profile],
             'exe_bytes': exe.stat().st_size,
             'object_bytes': generated_obj.stat().st_size + runtime_obj.stat().st_size,
             'compile_seconds': compile_seconds,

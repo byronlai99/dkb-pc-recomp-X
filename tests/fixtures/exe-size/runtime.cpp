@@ -5,6 +5,7 @@
 #endif
 
 extern "C" uint32_t generated_value(uint32_t seed);
+extern "C" float generated_sqrt(float value);
 
 __attribute__((noinline)) int clone_left(int value) {
     return value * 37 + 11;
@@ -26,6 +27,8 @@ int main() {
     volatile int right = clone_right(7);
     if (generated_value(17u) != EXPECTED_GENERATED)
         return 11;
+    if (generated_sqrt(9.0f) != 3.0f)
+        return 13;
     volatile uint32_t checksum = 0;
     for (uint32_t i = 0; i != 2000000u; ++i)
         checksum ^= generated_value(i);

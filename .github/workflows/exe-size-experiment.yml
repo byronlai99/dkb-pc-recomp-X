@@ -105,6 +105,8 @@ jobs:
           $summary = 'build/exe-size-diff/results.md'
           '# Differential results' | Out-File $summary -Encoding utf8
           $env:CC = (Resolve-Path 'build/release/DKB-Setup/llvm/bin/clang.exe').Path
+          python tests/diff/atomic.py --cases 64 2>&1 | Tee-Object -FilePath 'build/exe-size-diff/atomic.log'
+          if ($LASTEXITCODE -ne 0) { throw 'Atomic differential test failed' }
           python tests/diff/bitfield.py 2>&1 | Tee-Object -FilePath 'build/exe-size-diff/bitfield.log'
           if ($LASTEXITCODE -ne 0) { throw 'UBFM/SBFM differential test failed' }
           function Run-SimdDiff([string]$name, [string]$flags, [bool]$fullValidity, [bool]$mustPass) {
@@ -116,6 +118,8 @@ jobs:
             $status = if ($code -eq 0) { 'PASS' } else { 'FAIL' }
             "- ${name}: ${status} (exit ${code}); see ${name}.log for assertion details" | Add-Content $summary
             if ($mustPass -and $code -ne 0) { throw "$name differential test failed" }
+            # Preserve the test's nonzero result in the report while allowing explicitly experimental paths to finish.
+            $global:LASTEXITCODE = 0
           }
           Run-SimdDiff 'strict-v3' '-march=x86-64-v3 -fdenormal-fp-math=dynamic' $true $true
           Run-SimdDiff 'fast-fp-v3' '-march=x86-64-v3 -fdenormal-fp-math=dynamic -DDKB_FAST_FP' $false $false

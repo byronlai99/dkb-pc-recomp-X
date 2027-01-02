@@ -15,6 +15,7 @@ else:
     assert '-O1' in build_game.GEN_FLAGS
 assert '-fno-math-errno' in build_game.GEN_FLAGS
 assert '-fno-math-errno' in build_game.RT_FLAGS
+assert not any(flag.startswith('-DDKB_FAST_FP') for flag in build_game.GEN_FLAGS)
 for path in ('installer/gui.py', 'installer/cli.py', 'installer/bananza.py', 'tools/build_game.py'):
     assert '--exe-size-experiment' not in (ROOT / path).read_text(encoding='utf-8'), path
 print('GEN_FLAGS=' + ' '.join(build_game.GEN_FLAGS))
