@@ -100,6 +100,12 @@ jobs:
       - run: python tools/check_content.py
       - name: Test default Windows optimization flags
         run: python tests/build_game_experiment_test.py
+      - name: Install BFM differential dependency
+        if: github.event_name != 'workflow_dispatch' || !inputs.full_differential
+        run: python -m pip install unicorn==2.1.4
+      - name: Install full differential test dependencies
+        if: github.event_name == 'workflow_dispatch' && inputs.full_differential
+        run: python -m pip install numpy==2.5.4 unicorn==2.1.4 capstone==5.0.9
       - name: Differentially test UBFM/SBFM/BFM, including BFI/BFXIL aliases
         run: python tests/diff/bitfield.py
       - name: Build shader translator
@@ -107,10 +113,6 @@ jobs:
         run: python tools/build_xlate.py
       - name: Assemble experimental Windows Builder/Setup
         run: python tools/make_release.py --game dkb
-
-      - name: Install differential test dependencies
-        if: github.event_name == 'workflow_dispatch' && inputs.full_differential
-        run: python -m pip install numpy==2.5.4 unicorn==2.1.4 capstone==5.0.9
 
       - name: Differentially test atomics and SIMD/FP paths
         if: github.event_name == 'workflow_dispatch' && inputs.full_differential
