@@ -1409,12 +1409,15 @@ class Lift(Step):
         return {'outputs': tree_key(gen)}
 
 
+COMPILE_SOURCE_INPUTS = ('runtime', 'tools/build_game.py', 'tools/exe_size_opt.py', 'tools/romfs_index.py')
+
+
 class Compile(Step):
     id = 'compile'
 
     def key(self, ctx):
         lib = prebuilt_runtime(ctx.layout)
-        return digest(ctx.keys['lift'], source_key(ctx.layout, 'runtime', 'tools/build_game.py', 'tools/romfs_index.py'),
+        return digest(ctx.keys['lift'], source_key(ctx.layout, *COMPILE_SOURCE_INPUTS),
                       str(ctx.layout.llvm), str(ctx.layout.deps),
                       sha256(ctx.layout.clang), sha256(ctx.layout.ninja),
                       tree_key(ctx.layout.deps) if ctx.layout.deps else 'system-libraries',

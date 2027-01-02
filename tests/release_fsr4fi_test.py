@@ -64,6 +64,15 @@ class ToolsTest(unittest.TestCase):
     def test_totk_release_has_none_of_it(self):
         self.assertFalse((self.copy('totk') / 'tools' / 'fsr4fi').exists())
 
+    def test_bananza_release_carries_the_build_optimization_module(self):
+        out = self.copy('dkb')
+        module = out / 'tools' / 'exe_size_opt.py'
+        self.assertTrue(module.is_file())
+        result = subprocess.run([sys.executable, str(out / 'tools' / 'build_game.py'), '--help'], cwd=ROOT,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-1000:])
+        self.assertIn('--jobs', result.stdout)
+
 
 class AppImageTest(unittest.TestCase):
     def test_required_payload(self):

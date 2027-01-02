@@ -71,6 +71,7 @@ from pathlib import Path
 import romfs_index
 from build_shaders import stale as stale_shaders
 from check_content import GENERATED_MARKER
+from exe_size_opt import add_arch_flags, base_flags
 
 WIN = os.name == 'nt'
 DARWIN = sys.platform == 'darwin'
@@ -113,30 +114,15 @@ HOMEBREW_LLVM = Path('/opt/homebrew/opt/llvm/bin')
 if DARWIN and (HOMEBREW_LLVM / 'clang').is_file():
     CLANG = HOMEBREW_LLVM / 'clang'
 
-# Flags for generated code as LAS Recomp builds it (Makefile GENFLAGS, Windows), plus -march for the FP/SIMD lowering.
-# On AArch64 the lowering uses GCC vector extensions and fma, both baseline there, so no -mcpu is needed.
-GEN_FLAGS = ['-O1', '-fno-strict-aliasing', '-fno-math-errno', '-Wno-return-type', '-Wno-unused-label', '-fvisibility=hidden']
-RT_FLAGS = ['-O2', '-g', '-Wall', '-fno-strict-aliasing', '-fno-math-errno']
+# x86 flags, XMM paths and Fast FP/RN live in exe_size_opt; AArch64 uses vector extensions and baseline fma.
 X86 = platform.machine().lower() in ('x86_64', 'amd64')   # -march is chosen after the options (host_march)
+GEN_FLAGS, RT_FLAGS, LINK_FLAGS = base_flags(WIN, X86)
 if WIN:
-    # _WIN32_WINNT: Windows 10, the port's minimum. MSYS2's headers default to it, llvm-mingw's (the release toolchain)
-    # to Windows 7, which hides the per-monitor DPI functions gfx_window_win.c and dpi_probe_win.c call.
-    RT_FLAGS.append('-D_WIN32_WINNT=0x0A00')
-    # -Xlinker passes the map path as one argument; -Wl, would split it at any comma in the build dir path
-    LINK_FLAGS = ['-fuse-ld=lld', '-Wl,--stack,16777216', '-Xlinker', '"--Map=$builddir/dkb.map"']   # the map feeds tools/prof_report.py
     LINK_LIBS = ['-lpsapi', '-lbcrypt', '-lruntimeobject', '-lole32', '-lvulkan-1', '-luser32', '-lgdi32', '-ldwmapi', '-limm32', '-lwinmm', '-lSDL3', '-lopus', '-l:libvpx.a', '-l:libzstd.a', '-l:libstdc++.a', '-l:libwinpthread.a']   # Vulkan back end; libvpx static (movies); libzstd static (resolution.c)
-    if X86:
-        GEN_FLAGS[GEN_FLAGS.index('-O1')] = '-Os'
-        GEN_FLAGS.extend(['-ffunction-sections', '-fdata-sections', '-flto=thin', '-mllvm', '-enable-machine-outliner=always', '-fno-inline-functions', '-DDKB_FAST_FP', '-DDKB_FAST_FP_RN'])
-        RT_FLAGS.extend(['-ffunction-sections', '-fdata-sections'])
-        LINK_FLAGS.extend(['-Wl,--strip-debug', '-Wl,--gc-sections', '-Wl,--icf=safe', '-flto=thin', '-Wl,--thinlto-jobs=12'])
-    VMA_INCLUDE = UCRT.parent / 'include' / 'vma'   # vk_mem_alloc.h; MSYS2 package vulkan-memory-allocator
+    VMA_INCLUDE = UCRT.parent / 'include' / 'vma'   # MSYS2 package vulkan-memory-allocator
 else:
-    # -no-pie: the lifted modules' function tables (hundreds of thousands of pointers) need no load-time relocation.
-    # $ORIGIN: a libSDL3.so.0 next to dkb comes before the system's (the release's portable folder).
-    LINK_FLAGS = ['-fuse-ld=lld', '-no-pie', '-Wl,-z,noexecstack', "'-Wl,-rpath,$$ORIGIN'"]
     LINK_LIBS = ['-lvulkan', '-lSDL3', '-lopus', '-lvpx', '-lzstd', '-l:libstdc++.a', '-lm', '-lpthread', '-ldl']
-    VMA_INCLUDE = Path('/usr/include')   # vk_mem_alloc.h; Arch (AUR) vulkan-memory-allocator, Debian libvulkan-memory-allocator-dev
+    VMA_INCLUDE = Path('/usr/include')   # Arch (AUR) vulkan-memory-allocator, Debian libvulkan-memory-allocator-dev
 if DARWIN:
     # The main executable stays where dyld puts it (0x100000000 on arm64); the guest address space is what moves
     # (memory.c LOW_SEARCH_FROM). Homebrew's libSDL3, libvulkan and libopus are found through their install names;
@@ -1024,14 +1010,7 @@ def main():
             # The release's prebuilt library is x86-64-v3; runtime/ ships beside it, so compile it at v2 instead
             print(f'ignoring {args.runtime_lib}: it is built for x86-64-v3, compiling runtime/ for v2')
             args.runtime_lib = None
-        GEN_FLAGS.append('-march=' + march)
-        if march.endswith('v2'):
-            GEN_FLAGS.extend(['-include', 'simd_nofma.h'])   # float FMLA and FMADD without a C library call per lane
-        RT_FLAGS.append('-march=' + march)
-        # FPCR.FZ is MXCSR.DAZ on x86 (rt_fpcr_sync), so the FP compares in simd_fp.h leave the flush to the hardware.
-        # Clang assumes IEEE denormals unless told otherwise and would fold `a == 0.0f` into a bit test that ignores DAZ.
-        GEN_FLAGS.append('-fdenormal-fp-math=dynamic')
-        RT_FLAGS.append('-fdenormal-fp-math=dynamic')
+        add_arch_flags(GEN_FLAGS, RT_FLAGS, march)
     if args.sysroot and not WIN:
         # Every compile and the link: the game then needs no newer glibc than the sysroot's (the Steam Runtime's)
         sysroot = [f'--target={"x86_64" if X86 else "aarch64"}-linux-gnu',
