@@ -3,6 +3,16 @@ name: Windows x64 EXE size experiment
 # Manual only. The sample contains no game data and its measurements are not full-game results.
 on:
   workflow_dispatch:
+  push:
+    branches: [experiment/exe-size]
+    paths:
+      - '.github/workflows/exe-size-experiment.yml'
+      - 'docs/exe-size-experiment.md'
+      - 'installer/**'
+      - 'tests/build_game_experiment_test.py'
+      - 'tests/fixtures/exe-size/**'
+      - 'tools/build_game.py'
+      - 'tools/exe_size_experiment.py'
 
 permissions:
   contents: read
