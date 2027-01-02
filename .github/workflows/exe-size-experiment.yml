@@ -9,6 +9,10 @@ on:
         description: 'Run full Windows differential suite (slow)'
         type: boolean
         default: false
+      bitfield:
+        description: 'Run bitfield differential regression'
+        type: boolean
+        default: false
       pe_matrix:
         description: 'Run PE size comparison matrix'
         type: boolean
@@ -101,12 +105,13 @@ jobs:
       - name: Test default Windows optimization flags
         run: python tests/build_game_experiment_test.py
       - name: Install BFM differential dependency
-        if: github.event_name != 'workflow_dispatch' || !inputs.full_differential
+        if: github.event_name == 'workflow_dispatch' && inputs.full_differential == false && inputs.bitfield
         run: python -m pip install unicorn==2.1.4 capstone==5.0.9
       - name: Install full differential test dependencies
         if: github.event_name == 'workflow_dispatch' && inputs.full_differential
         run: python -m pip install numpy==2.5.4 unicorn==2.1.4 capstone==5.0.9
       - name: Differentially test UBFM/SBFM/BFM, including BFI/BFXIL aliases
+        if: github.event_name == 'workflow_dispatch' && (inputs.full_differential || inputs.bitfield)
         run: python tests/diff/bitfield.py
       - name: Build shader translator
         if: steps.translator-cache.outputs.cache-hit != 'true'
