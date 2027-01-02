@@ -1,8 +1,10 @@
-"""Build and measure a small Windows x64 PE sample through the EXE-size profiles A-E.
+"""Build and measure small Windows x64 PE candidates against the current O2 default.
 
 This measures only the checked-in representative sample. It never measures or predicts the full game EXE.
 """
 import argparse
+import ctypes
+from ctypes import wintypes
 import hashlib
 import json
 import os
@@ -13,7 +15,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / 'tests' / 'fixtures' / 'exe-size'
-PROFILES = ('A', 'B', 'C', 'D', 'E', 'F')
+PROFILES = (
+    ('O2', '-O2', False),
+    ('Os', '-Os', False),
+    ('Oz', '-Oz', False),
+    ('O2-ThinLTO', '-O2', True),
+    ('Os-ThinLTO', '-Os', True),
+)
 
 
 def generated_expected(seed=17):
@@ -55,13 +63,54 @@ def pe_sections(path):
 
 def run(command, *, cwd, log_path):
     start = time.perf_counter()
-    result = subprocess.run([str(v) for v in command], cwd=cwd, text=True, capture_output=True)
+    process = subprocess.Popen([str(v) for v in command], cwd=cwd, text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    handle = None
+    if os.name == 'nt':
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel32.OpenProcess(0x0400, False, process.pid)  # PROCESS_QUERY_INFORMATION
+    output, _ = process.communicate()
+    peak_working_set = None
+    if handle:
+        class MemoryCounters(ctypes.Structure):
+            _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD),
+                        ('PeakWorkingSetSize', ctypes.c_size_t), ('WorkingSetSize', ctypes.c_size_t),
+                        ('QuotaPeakPagedPoolUsage', ctypes.c_size_t), ('QuotaPagedPoolUsage', ctypes.c_size_t),
+                        ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t), ('QuotaNonPagedPoolUsage', ctypes.c_size_t),
+                        ('PagefileUsage', ctypes.c_size_t), ('PeakPagefileUsage', ctypes.c_size_t)]
+
+        counters = MemoryCounters()
+        counters.cb = ctypes.sizeof(counters)
+        psapi = ctypes.WinDLL('psapi', use_last_error=True)
+        psapi.GetProcessMemoryInfo.argtypes = (wintypes.HANDLE, ctypes.POINTER(MemoryCounters), wintypes.DWORD)
+        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+        if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            peak_working_set = counters.PeakWorkingSetSize
+        kernel32.CloseHandle(handle)
     elapsed = time.perf_counter() - start
-    log_path.write_text(result.stdout + result.stderr, encoding='utf-8')
-    if result.returncode:
-        raise RuntimeError(f'command failed ({result.returncode}): {subprocess.list2cmdline([str(v) for v in command])}\n'
-                           f'{result.stdout}{result.stderr}')
-    return elapsed, result.stdout + result.stderr
+    log_path.write_text(output, encoding='utf-8')
+    if process.returncode:
+        raise RuntimeError(f'command failed ({process.returncode}): {subprocess.list2cmdline([str(v) for v in command])}\n'
+                           f'{output}')
+    return elapsed, output, peak_working_set
+
+
+def profile_flags(profile):
+    """Keep Runtime at O2 while changing only generated C optimization and optional ThinLTO."""
+    name, gen_opt, thin_lto = next((p for p in PROFILES if p[0] == profile), (None, None, None))
+    if name is None:
+        raise ValueError(f'unknown PE profile: {profile}')
+    cflags = [gen_opt, '-fno-strict-aliasing', '-fno-math-errno', '-Wno-unused-label', '-fvisibility=hidden',
+              '-ffunction-sections', '-fdata-sections']
+    rtflags = ['-O2', '-g', '-Wall', '-fno-strict-aliasing', '-fno-math-errno',
+               '-ffunction-sections', '-fdata-sections']
+    ldflags = ['-fuse-ld=lld', '-Wl,--strip-debug', '-Wl,--gc-sections', '-Wl,--icf=safe']
+    if thin_lto:
+        cflags.append('-flto=thin')
+        ldflags.append('-flto=thin')
+    return cflags, rtflags, ldflags
 
 
 def report_markdown(rows, metadata):
@@ -73,16 +122,20 @@ def report_markdown(rows, metadata):
         '',
         f"Source revision: `{metadata['revision']}`; compiler: `{metadata['clang_version']}`",
         '',
-        '| Profile | Change | EXE bytes | Change vs A | Objects | Compile s | Link s | Runtime median s | PE SizeOfImage | Raw sections | Virtual sections | Runtime check |',
+        '| Profile | Change | EXE bytes | Change vs O2 | Objects | Compile s | Compile peak MiB | Link s | Link peak MiB | Runtime median s | PE SizeOfImage | Raw sections | Virtual sections | Runtime check |',
         '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|',
     ]
     for row in rows:
         delta = (row['exe_bytes'] - baseline) * 100 / baseline
+        compile_peak = row['compile_peak_working_set_bytes']
+        link_peak = row['link_peak_working_set_bytes']
+        compile_peak = f'{compile_peak / (1024 * 1024):.1f}' if compile_peak is not None else 'n/a'
+        link_peak = f'{link_peak / (1024 * 1024):.1f}' if link_peak is not None else 'n/a'
         lines.append(f"| {row['profile']} | {row['description']} | {row['exe_bytes']} | {delta:+.2f}% | "
-                     f"{row['object_bytes']} | {row['compile_seconds']:.3f} | {row['link_seconds']:.3f} | "
-                     f"{row['runtime_median_seconds']:.4f} | {row['pe']['image_size']} | "
+                     f"{row['object_bytes']} | {row['compile_seconds']:.3f} | {compile_peak} | "
+                     f"{row['link_seconds']:.3f} | {link_peak} | {row['runtime_median_seconds']:.4f} | {row['pe']['image_size']} | "
                      f"{row['pe']['raw_section_bytes']} | {row['pe']['virtual_section_bytes']} | PASS |")
-    lines += ['', 'Every EXE executed on the Windows x64 runner and returned success. LLD link errors fail the run; flags are not ignored.',
+    lines += ['', 'Every EXE executed on the Windows x64 runner and returned success. Peak working set is the Clang driver process value; child-process memory is not aggregated. LLD link errors fail the run; flags are not ignored.',
               'Exact generated/runtime/link flags are recorded in report.json. Full-game size, gameplay and map smoothness are not measured here.', '']
     return '\n'.join(lines)
 
@@ -106,38 +159,27 @@ def main():
     expected = generated_expected()
     sources = (FIXTURES / 'generated.c', FIXTURES / 'runtime.cpp')
     rows = []
-    for profile in PROFILES:
+    for profile, gen_opt, thin_lto in PROFILES:
         folder = out / profile
         folder.mkdir(parents=True, exist_ok=True)
-        gen_opt = '-O2' if profile in ('E', 'F') else '-O1'
-        cflags = [gen_opt, '-fno-strict-aliasing', '-Wno-unused-label', '-fvisibility=hidden']
-        rtflags = ['-O2', '-g', '-Wall', '-fno-strict-aliasing']
-        if profile == 'F':
-            cflags.append('-fno-math-errno')
-            rtflags.append('-fno-math-errno')
-        ldflags = ['-fuse-ld=lld']
-        if profile != 'A':
-            ldflags.append('-Wl,--strip-debug')
-        if profile in ('C', 'D', 'E', 'F'):
-            cflags += ['-ffunction-sections', '-fdata-sections']
-            rtflags += ['-ffunction-sections', '-fdata-sections']
-            ldflags.append('-Wl,--gc-sections')
-        if profile in ('D', 'E', 'F'):
-            ldflags.append('-Wl,--icf=safe')
+        cflags, rtflags, ldflags = profile_flags(profile)
         generated_obj, runtime_obj = folder / 'generated.o', folder / 'runtime.o'
         compile_seconds = 0.0
+        compile_peak = 0
         compile_details = {}
         for compiler, source, obj, flags, extra in (
             (clang, sources[0], generated_obj, cflags, []),
             (clangxx, sources[1], runtime_obj, rtflags, [f'-DEXPECTED_GENERATED={expected}']),
         ):
-            elapsed, _ = run([compiler, *flags, *extra, '-c', source, '-o', obj], cwd=ROOT,
-                             log_path=folder / f'{source.stem}-compile.log')
+            elapsed, _, peak = run([compiler, *flags, *extra, '-c', source, '-o', obj], cwd=ROOT,
+                                   log_path=folder / f'{source.stem}-compile.log')
             compile_seconds += elapsed
+            if peak is not None:
+                compile_peak = max(compile_peak, peak)
             compile_details[source.stem] = elapsed
         exe = folder / 'sample.exe'
-        link_seconds, link_output = run([clangxx, *ldflags, generated_obj, runtime_obj, '-o', exe], cwd=ROOT,
-                                         log_path=folder / 'link.log')
+        link_seconds, link_output, link_peak = run([clangxx, *ldflags, generated_obj, runtime_obj, '-o', exe], cwd=ROOT,
+                                                    log_path=folder / 'link.log')
         if not exe.is_file() or exe.stat().st_size == 0:
             raise RuntimeError(f'{profile}: linker did not produce a non-empty PE')
         runtimes = []
@@ -149,25 +191,27 @@ def main():
                 raise RuntimeError(f'{profile}: sample runtime check returned {check.returncode}')
         rows.append({
             'profile': profile,
-            'description': {'A': 'baseline', 'B': 'strip debug', 'C': 'B + sections/GC',
-                            'D': 'C + ICF safe', 'E': 'D + generated C O2',
-                            'F': 'E + -fno-math-errno'}[profile],
+            'description': f'generated C {gen_opt}' + (' + generated C ThinLTO' if thin_lto else ''),
             'exe_bytes': exe.stat().st_size,
             'object_bytes': generated_obj.stat().st_size + runtime_obj.stat().st_size,
             'compile_seconds': compile_seconds,
             'compile_details_seconds': compile_details,
+            'compile_peak_working_set_bytes': compile_peak or None,
             'link_seconds': link_seconds,
+            'link_peak_working_set_bytes': link_peak,
             'runtime_median_seconds': sorted(runtimes)[len(runtimes) // 2],
             'pe': pe_sections(exe),
             'runtime_check': 'PASS',
-            'icf_log': link_output if profile in ('D', 'E') else '',
+            'link_log': link_output,
             'generated_flags': cflags,
             'runtime_flags': rtflags,
             'link_flags': ldflags,
         })
+        compile_peak_display = f"; compile peak {compile_peak / (1024 * 1024):.1f} MiB" if compile_peak else ''
+        link_peak_display = f"; link peak {link_peak / (1024 * 1024):.1f} MiB" if link_peak else ''
         print(f"{profile}: {exe.stat().st_size} bytes; objects {rows[-1]['object_bytes']} bytes; "
               f"compile {compile_seconds:.3f}s; link {link_seconds:.3f}s; "
-              f"runtime median {rows[-1]['runtime_median_seconds']:.4f}s; PASS")
+              f"runtime median {rows[-1]['runtime_median_seconds']:.4f}s{compile_peak_display}{link_peak_display}; PASS")
     metadata = {'revision': revision, 'clang_version': compiler_version,
                 'sample_sha256': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}}
     (out / 'report.json').write_text(json.dumps({'metadata': metadata, 'profiles': rows}, indent=2), encoding='utf-8')
