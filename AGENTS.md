@@ -44,7 +44,7 @@ This repository is public. Game data lives outside it and every derived file sta
 
 ## Writing
 
-Code, comments, docs and commit messages are in English. Commit messages are plain sentences without type prefixes.
+GitHub Issue 的标题、正文、进度评论和最终验收报告一律使用**简体中文**；技术标识、代码、命令、编译参数、文件名、SHA 和链接保留原样。创建或更新 Issue 时，禁止重新引入整段英文说明。代码、源码注释、开发文档与 Git 提交说明仍使用英文；提交说明使用普通句子，不添加类型前缀。
 
 ---
 
