@@ -26,5 +26,9 @@ int main() {
     volatile int right = clone_right(7);
     if (generated_value(17u) != EXPECTED_GENERATED)
         return 11;
+    volatile uint32_t checksum = 0;
+    for (uint32_t i = 0; i != 2000000u; ++i)
+        checksum ^= generated_value(i);
+    (void)checksum;
     return left == 270 && right == 270 ? 0 : 12;
 }

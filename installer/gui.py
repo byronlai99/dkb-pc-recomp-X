@@ -1915,6 +1915,7 @@ def main(argv=None):
     for name in ('package', 'toolchain', 'deps', 'ninja', 'dll-dir', 'translator', 'dotnet'):
         ap.add_argument('--' + name, type=Path)
     ap.add_argument('--jobs', type=int, default=layouts.default_jobs())
+    ap.add_argument('--temp', type=Path, help='temporary work folder for the setup')
     ap.add_argument('--source', type=Path, help='prefill the game field: a .nup file, or a folder with exefs/ and romfs/')
     ap.add_argument('--dest', type=Path, help='prefill the install folder')
     ap.add_argument('--no-update-check', action='store_true', help='do not look for a newer release (or DKB_NO_UPDATE_CHECK=1)')
@@ -1937,7 +1938,7 @@ def main(argv=None):
     root = tk.Tk()
     tools = {name: getattr(args, name) for name in ('toolchain', 'deps', 'ninja', 'dll_dir', 'translator', 'dotnet', 'jobs')}
     check = not update.disabled(args.no_update_check) and (launcher is None or Settings.load(launcher.base).check_updates)
-    app = App(root, args.lang or windows_ui_language(), layout, run_args={'tools': tools}, game=args.game,
+    app = App(root, args.lang or windows_ui_language(), layout, run_args={'tools': tools, 'temp': args.temp}, game=args.game,
               check_updates=check, launcher=launcher)
     if args.package:
         app.vars['package'].set(str(args.package))

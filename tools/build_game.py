@@ -115,8 +115,8 @@ if DARWIN and (HOMEBREW_LLVM / 'clang').is_file():
 
 # Flags for generated code as LAS Recomp builds it (Makefile GENFLAGS, Windows), plus -march for the FP/SIMD lowering.
 # On AArch64 the lowering uses GCC vector extensions and fma, both baseline there, so no -mcpu is needed.
-GEN_FLAGS = ['-O1', '-fno-strict-aliasing', '-Wno-return-type', '-Wno-unused-label', '-fvisibility=hidden']
-RT_FLAGS = ['-O2', '-g', '-Wall', '-fno-strict-aliasing']
+GEN_FLAGS = ['-O1', '-fno-strict-aliasing', '-fno-math-errno', '-Wno-return-type', '-Wno-unused-label', '-fvisibility=hidden']
+RT_FLAGS = ['-O2', '-g', '-Wall', '-fno-strict-aliasing', '-fno-math-errno']
 X86 = platform.machine().lower() in ('x86_64', 'amd64')   # -march is chosen after the options (host_march)
 if WIN:
     # _WIN32_WINNT: Windows 10, the port's minimum. MSYS2's headers default to it, llvm-mingw's (the release toolchain)
@@ -1060,7 +1060,9 @@ def main():
 
     cpus = os.cpu_count() or 1
     budget = min(MEM_BUDGET, int(total_ram() * 0.8))
-    jobs = max(1, min(args.jobs or cpus, budget // JOB_MEM))
+    # Generated C at O2 has a higher peak per chunk than O1. Reserve twice the measured baseline estimate per worker.
+    job_mem = JOB_MEM * 2 if '-O2' in GEN_FLAGS else JOB_MEM
+    jobs = max(1, min(args.jobs or cpus, budget // job_mem))
     added = read_mod_modules(gen)
     hashes = {**hashes, **added}
     missing = [n for n in names if n not in hashes]

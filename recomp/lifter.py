@@ -251,10 +251,37 @@ class Lifter:
                 raise Unsupported('bitfield N')
             wmask, tmask = decode_bit_masks(N, imms, immr, size, False)
             src = R(sf, rn)
-            rot = f'ROR{size}({src}, {immr})' if immr else src
             if opc == 2:  # UBFM
+                if immr < size and imms < size:
+                    if imms == size - 1:  # LSR (or MOV when immr == 0)
+                        return Insn('op', set_reg(sf, rd, f'{src} >> {immr}' if immr else src))
+                    if imms + 1 == immr:  # LSL #(size - immr)
+                        return Insn('op', set_reg(sf, rd, f'{src} << {size - immr}'))
+                    if immr == 0 and imms == 7:  # UXTB
+                        return Insn('op', set_reg(sf, rd, f'(uint8_t){src}'))
+                    if immr == 0 and imms == 15:  # UXTH
+                        return Insn('op', set_reg(sf, rd, f'(uint16_t){src}'))
+                    if immr == 0 and imms == 31 and sf:  # UXTW
+                        return Insn('op', set_reg(sf, rd, f'(uint32_t){src}'))
+                    if imms >= immr:  # UBFX
+                        sh = f'({src} >> {immr})' if immr else src
+                        return Insn('op', set_reg(sf, rd, f'{sh} & {hx(ones(imms - immr + 1))}'))
+                    # UBFIZ
+                    return Insn('op', set_reg(sf, rd, f'({src} & {hx(ones(imms + 1))}) << {size - immr}'))
+                rot = f'ROR{size}({src}, {immr})' if immr else src
                 return Insn('op', set_reg(sf, rd, f'{rot} & {hx(wmask & tmask)}'))
             if opc == 0:  # SBFM
+                if immr < size and imms < size:
+                    if imms == size - 1:  # ASR (or MOV when immr == 0)
+                        expr = f'(uint{size}_t)((int{size}_t){src} >> {immr})' if immr else src
+                        return Insn('op', set_reg(sf, rd, expr))
+                    if immr == 0 and imms == 7:  # SXTB
+                        return Insn('op', set_reg(sf, rd, f'(uint{size}_t)(int{size}_t)(int8_t){src}'))
+                    if immr == 0 and imms == 15:  # SXTH
+                        return Insn('op', set_reg(sf, rd, f'(uint{size}_t)(int{size}_t)(int16_t){src}'))
+                    if immr == 0 and imms == 31 and sf:  # SXTW
+                        return Insn('op', set_reg(sf, rd, f'(uint64_t)(int64_t)(int32_t){src}'))
+                rot = f'ROR{size}({src}, {immr})' if immr else src
                 top = f'(uint{size}_t)(-(int{size}_t)(({src} >> {imms}) & 1))'
                 return Insn('op', set_reg(
                     sf, rd, f'({top} & {hx(~tmask & ones(size))}) | ({rot} & {hx(wmask & tmask)})'))

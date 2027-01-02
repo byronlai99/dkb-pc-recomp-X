@@ -3,7 +3,7 @@
 #define USED __attribute__((used))
 #define NOINLINE __attribute__((noinline))
 
-uint32_t generated_value(uint32_t seed) {
+NOINLINE uint32_t generated_value(uint32_t seed) {
     uint32_t value = seed;
     for (uint32_t i = 0; i != 128; ++i)
         value = (value * 1664525u + 1013904223u) ^ (i * 97u);

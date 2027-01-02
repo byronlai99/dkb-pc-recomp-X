@@ -73,13 +73,14 @@ def report_markdown(rows, metadata):
         '',
         f"Source revision: `{metadata['revision']}`; compiler: `{metadata['clang_version']}`",
         '',
-        '| Profile | Change | EXE bytes | Change vs A | Compile s | Link s | PE SizeOfImage | Raw sections | Virtual sections | Runtime check |',
-        '|---|---|---:|---:|---:|---:|---:|---:|---:|---|',
+        '| Profile | Change | EXE bytes | Change vs A | Objects | Compile s | Link s | Runtime median s | PE SizeOfImage | Raw sections | Virtual sections | Runtime check |',
+        '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|',
     ]
     for row in rows:
         delta = (row['exe_bytes'] - baseline) * 100 / baseline
         lines.append(f"| {row['profile']} | {row['description']} | {row['exe_bytes']} | {delta:+.2f}% | "
-                     f"{row['compile_seconds']:.3f} | {row['link_seconds']:.3f} | {row['pe']['image_size']} | "
+                     f"{row['object_bytes']} | {row['compile_seconds']:.3f} | {row['link_seconds']:.3f} | "
+                     f"{row['runtime_median_seconds']:.4f} | {row['pe']['image_size']} | "
                      f"{row['pe']['raw_section_bytes']} | {row['pe']['virtual_section_bytes']} | PASS |")
     lines += ['', 'Every EXE executed on the Windows x64 runner and returned success. LLD link errors fail the run; flags are not ignored.',
               'Exact generated/runtime/link flags are recorded in report.json. Full-game size, gameplay and map smoothness are not measured here.', '']
@@ -122,6 +123,7 @@ def main():
             ldflags.append('-Wl,--icf=safe')
         generated_obj, runtime_obj = folder / 'generated.o', folder / 'runtime.o'
         compile_seconds = 0.0
+        compile_details = {}
         for compiler, source, obj, flags, extra in (
             (clang, sources[0], generated_obj, cflags, []),
             (clangxx, sources[1], runtime_obj, rtflags, [f'-DEXPECTED_GENERATED={expected}']),
@@ -129,21 +131,29 @@ def main():
             elapsed, _ = run([compiler, *flags, *extra, '-c', source, '-o', obj], cwd=ROOT,
                              log_path=folder / f'{source.stem}-compile.log')
             compile_seconds += elapsed
+            compile_details[source.stem] = elapsed
         exe = folder / 'sample.exe'
         link_seconds, link_output = run([clangxx, *ldflags, generated_obj, runtime_obj, '-o', exe], cwd=ROOT,
                                          log_path=folder / 'link.log')
         if not exe.is_file() or exe.stat().st_size == 0:
             raise RuntimeError(f'{profile}: linker did not produce a non-empty PE')
-        check = subprocess.run([str(exe)], cwd=folder, capture_output=True, timeout=30)
-        if check.returncode != 0:
-            raise RuntimeError(f'{profile}: sample runtime check returned {check.returncode}')
+        runtimes = []
+        for _ in range(5):
+            start = time.perf_counter()
+            check = subprocess.run([str(exe)], cwd=folder, capture_output=True, timeout=30)
+            runtimes.append(time.perf_counter() - start)
+            if check.returncode != 0:
+                raise RuntimeError(f'{profile}: sample runtime check returned {check.returncode}')
         rows.append({
             'profile': profile,
             'description': {'A': 'baseline', 'B': 'strip debug', 'C': 'B + sections/GC',
                             'D': 'C + ICF safe', 'E': 'D + generated C O2'}[profile],
             'exe_bytes': exe.stat().st_size,
+            'object_bytes': generated_obj.stat().st_size + runtime_obj.stat().st_size,
             'compile_seconds': compile_seconds,
+            'compile_details_seconds': compile_details,
             'link_seconds': link_seconds,
+            'runtime_median_seconds': sorted(runtimes)[len(runtimes) // 2],
             'pe': pe_sections(exe),
             'runtime_check': 'PASS',
             'icf_log': link_output if profile in ('D', 'E') else '',
@@ -151,7 +161,9 @@ def main():
             'runtime_flags': rtflags,
             'link_flags': ldflags,
         })
-        print(f"{profile}: {exe.stat().st_size} bytes; compile {compile_seconds:.3f}s; link {link_seconds:.3f}s; runtime PASS")
+        print(f"{profile}: {exe.stat().st_size} bytes; objects {rows[-1]['object_bytes']} bytes; "
+              f"compile {compile_seconds:.3f}s; link {link_seconds:.3f}s; "
+              f"runtime median {rows[-1]['runtime_median_seconds']:.4f}s; PASS")
     metadata = {'revision': revision, 'clang_version': compiler_version,
                 'sample_sha256': {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}}
     (out / 'report.json').write_text(json.dumps({'metadata': metadata, 'profiles': rows}, indent=2), encoding='utf-8')

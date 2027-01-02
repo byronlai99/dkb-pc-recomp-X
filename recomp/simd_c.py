@@ -248,6 +248,10 @@ class SimdC:
         if sz > 3:
             raise Unsupported('scalar dup size')
         d, n = bits(w, 0, 5), bits(w, 5, 5)
+        if sz == 2:
+            return f'FP_SCOPY32({d}, {n}, {idx});'
+        if sz == 3:
+            return f'FP_SCOPY64({d}, {n}, {idx});'
         return f'c->v[{d}] = (({("uint8_t", "sa16", "sa32", "sa64")[sz]} *)&c->v[{n}])[{idx}];'
 
     def copy(self, w):
@@ -905,11 +909,11 @@ class SimdC:
         F, VT, VU, T, SF, SU, SET = FT[t]
         sign = '0x80000000u' if not t else '0x8000000000000000ull'
         if opc == 0:
-            return f'c->v[{d}] = {SU}({n});'
+            return f'{"FP_MOVD" if t else "FP_MOVS"}({d}, {n});'
         if opc == 1:
-            return f'c->v[{d}] = {SU}({n}) & ~{sign};'
+            return f'{"FP_ABSD" if t else "FP_ABSS"}({d}, {n});'
         if opc == 2:
-            return f'c->v[{d}] = {SU}({n}) ^ {sign};'
+            return f'{"FP_NEGD" if t else "FP_NEGS"}({d}, {n});'
         if opc == 3:
             return f'fp_op_{F}(c, FOP_SQRT, {d}, {n}, {n});'
         if opc in (4, 5, 7):
@@ -941,16 +945,15 @@ class SimdC:
 
     def fp_csel(self, w):
         t = self._ftype(w)
-        SU = FT[t][5]
         d, n, m, cnd = bits(w, 0, 5), bits(w, 5, 5), bits(w, 16, 5), bits(w, 12, 4)
-        return f'c->v[{d}] = {cond(cnd)} ? {SU}({n}) : {SU}({m});'
+        return f'{"FP_SELD" if t else "FP_SELS"}({d}, {cond(cnd)}, {n}, {m});'
 
     def fp_imm(self, w):
         t = self._ftype(w)
         if bits(w, 5, 5):
             raise Unsupported('fmov imm5')
         imm8, d = bits(w, 13, 8), bits(w, 0, 5)
-        return f'c->v[{d}] = {hx(vfp_expand_imm(imm8, 32 << t))};'
+        return f'{"FP_SETU64" if t else "FP_SETU32"}({d}, {hx(vfp_expand_imm(imm8, 32 << t))});'
 
     def fp_fixed(self, w):
         sf, t, rmode, opc, scale, n, d = (bits(w, 31, 1), bits(w, 22, 2), bits(w, 19, 2), bits(w, 16, 3), bits(w, 10, 6),
@@ -977,7 +980,7 @@ class SimdC:
                 raise Unsupported('fmov general')
             if opc == 6:
                 return set_reg(sf, d, f'VS64({n})' if sf else f'VS32({n})')
-            return f'c->v[{d}] = {X(n) if sf else W(n)};'
+            return f'FP_SETU64({d}, {X(n)});' if sf else f'FP_SETU32({d}, {W(n)});'
         if t > 1:
             raise Unsupported('fp int type')
         F, VT, VU, T, SF, SU, SET = FT[t]
@@ -1003,7 +1006,11 @@ class SimdC:
             if opc == 3:
                 raise Unsupported('ldr literal opc')
             addr = (pc + sext(bits(w, 5, 19), 19) * 4) & ((1 << 64) - 1)
-            return f'c->v[{rt}] = {("LD32", "LD64", "LD128")[opc]}({hx(addr)});'
+            if opc == 0:
+                return f'FP_LD32({rt}, {hx(addr)});'
+            if opc == 1:
+                return f'FP_LD64({rt}, {hx(addr)});'
+            return f'c->v[{rt}] = LD128({hx(addr)});'
         if bits(w, 31, 1) == 0 and bits(w, 24, 6) in (0b001100, 0b001101):
             return self.ldst_struct(w)
         if bits(w, 27, 3) == 0b101:
@@ -1026,8 +1033,13 @@ class SimdC:
         sz = 1 << scale
         lines = [f'uint64_t ea = {ea};']
         if L:
-            lines.append(f'u128 a = {ld}(ea), b = {ld}(ea + {sz});')
-            lines.append(f'c->v[{rt}] = a; c->v[{rt2}] = b;')
+            if scale == 2:
+                lines.append(f'FP_LDP32({rt}, {rt2}, ea);')
+            elif scale == 3:
+                lines.append(f'FP_LDP64({rt}, {rt2}, ea);')
+            else:
+                lines.append(f'u128 a = {ld}(ea), b = {ld}(ea + {sz});')
+                lines.append(f'c->v[{rt}] = a; c->v[{rt2}] = b;')
         else:
             cast = {2: 'VS32', 3: 'VS64', 4: 'c->v'}[scale]
             v1, v2 = (f'c->v[{rt}]', f'c->v[{rt2}]') if scale == 4 else (f'{cast}({rt})', f'{cast}({rt2})')
@@ -1077,7 +1089,12 @@ class SimdC:
             raise Unsupported('ldst simd')
         parts = [f'uint64_t ea = {ea};']
         if L:
-            parts.append(f'c->v[{rt}] = {("LD8", "LD16", "LD32", "LD64", "LD128")[scale]}(ea);')
+            if scale == 2:
+                parts.append(f'FP_LD32({rt}, ea);')
+            elif scale == 3:
+                parts.append(f'FP_LD64({rt}, ea);')
+            else:
+                parts.append(f'c->v[{rt}] = {("LD8", "LD16", "LD32", "LD64", "LD128")[scale]}(ea);')
         else:
             src = (f'VS8({rt})', f'VS16({rt})', f'VS32({rt})', f'VS64({rt})', f'c->v[{rt}]')[scale]
             parts.append(f'{("ST8", "ST16", "ST32", "ST64", "ST128")[scale]}(ea, {src});')

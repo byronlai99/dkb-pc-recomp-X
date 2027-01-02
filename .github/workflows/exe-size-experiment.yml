@@ -93,6 +93,24 @@ jobs:
         run: python tools/build_xlate.py
       - name: Assemble experimental Windows Builder/Setup
         run: python tools/make_release.py --game dkb
+
+      - name: Install differential test dependencies
+        run: python -m pip install numpy==2.5.4 unicorn==2.1.4 capstone==5.0.9
+
+      - name: Differentially test UBFM/SBFM and strict/fast FP paths
+        shell: pwsh
+        run: |
+          $env:CC = (Resolve-Path 'build/release/DKB-Setup/llvm/bin/clang.exe').Path
+          python tests/diff/bitfield.py
+          if ($LASTEXITCODE -ne 0) { throw 'UBFM/SBFM differential test failed' }
+          python tests/diff/simd.py --encodings 20000 --cases 8 --cflags '-march=x86-64-v3 -fdenormal-fp-math=dynamic'
+          if ($LASTEXITCODE -ne 0) { throw 'Strict FP/SIMD differential test failed' }
+          python tests/diff/simd.py --encodings 20000 --cases 8 --cflags '-march=x86-64-v3 -fdenormal-fp-math=dynamic -DDKB_FAST_FP'
+          if ($LASTEXITCODE -ne 0) { throw 'Fast FP differential test failed' }
+          python tests/diff/simd.py --encodings 20000 --cases 8 --cflags '-march=x86-64-v3 -fdenormal-fp-math=dynamic -DDKB_FAST_FP -DDKB_FAST_FP_RN'
+          if ($LASTEXITCODE -ne 0) { throw 'Fast FP RN differential test failed' }
+          python tests/diff/simd.py --encodings 20000 --cases 8 --cflags '-march=x86-64-v2 -fdenormal-fp-math=dynamic -include simd_nofma.h'
+          if ($LASTEXITCODE -ne 0) { throw 'No-FMA fallback differential test failed' }
       - name: Add experiment instructions to Builder/Setup
         shell: pwsh
         run: Copy-Item docs/exe-size-experiment.md build/release/DKB-Setup/EXE-SIZE-EXPERIMENT.md
@@ -109,6 +127,20 @@ jobs:
           if (($builderHelp -join "`n") -match '--exe-size-experiment') {
             throw 'Obsolete builder option present in Setup'
           }
+
+      - name: Verify packaged GUI startup with and without --temp
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path 'build/release/DKB-Setup/DKB-Setup.exe').Path
+          function Test-SetupStartup([string[]]$arguments) {
+            $proc = Start-Process -FilePath $setup -ArgumentList $arguments -PassThru
+            Start-Sleep -Seconds 5
+            $proc.Refresh()
+            if ($proc.HasExited) { throw "Setup GUI exited during startup with args: $arguments" }
+            Stop-Process -Id $proc.Id -Force
+          }
+          Test-SetupStartup -arguments @()
+          Test-SetupStartup -arguments @('--temp', (Join-Path $env:RUNNER_TEMP 'dkb-setup-test-temp'))
 
       - name: Build, measure and execute PE sample variants
         shell: pwsh
