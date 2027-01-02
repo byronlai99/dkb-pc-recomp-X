@@ -286,6 +286,7 @@ class Lifter:
                 return Insn('op', set_reg(
                     sf, rd, f'({top} & {hx(~tmask & ones(size))}) | ({rot} & {hx(wmask & tmask)})'))
             if opc == 1:  # BFM
+                rot = f'ROR{size}({src}, {immr})' if immr else src
                 dst = R(sf, rd)
                 bot = f'(({dst} & {hx(~wmask & ones(size))}) | ({rot} & {hx(wmask)}))'
                 return Insn('op', set_reg(
