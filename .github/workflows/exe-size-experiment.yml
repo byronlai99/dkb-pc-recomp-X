@@ -10,6 +10,7 @@ on:
       - 'docs/exe-size-experiment.md'
       - 'installer/**'
       - 'tests/build_game_experiment_test.py'
+      - 'tests/diff/**'
       - 'tests/fixtures/exe-size/**'
       - 'tools/build_game.py'
       - 'tools/exe_size_experiment.py'
