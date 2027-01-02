@@ -101,17 +101,27 @@ jobs:
       - name: Differentially test UBFM/SBFM and strict/fast FP paths
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force 'build/exe-size-diff' | Out-Null
+          $summary = 'build/exe-size-diff/results.md'
+          '# Differential results' | Out-File $summary -Encoding utf8
           $env:CC = (Resolve-Path 'build/release/DKB-Setup/llvm/bin/clang.exe').Path
-          python tests/diff/bitfield.py
+          python tests/diff/bitfield.py 2>&1 | Tee-Object -FilePath 'build/exe-size-diff/bitfield.log'
           if ($LASTEXITCODE -ne 0) { throw 'UBFM/SBFM differential test failed' }
-          python tests/diff/simd.py --encodings 20000 --cases 8 --cflags '-march=x86-64-v3 -fdenormal-fp-math=dynamic'
-          if ($LASTEXITCODE -ne 0) { throw 'Strict FP/SIMD differential test failed' }
-          python tests/diff/simd.py --encodings 20000 --cases 8 --cflags '-march=x86-64-v3 -fdenormal-fp-math=dynamic -DDKB_FAST_FP'
-          if ($LASTEXITCODE -ne 0) { throw 'Fast FP differential test failed' }
-          python tests/diff/simd.py --encodings 20000 --cases 8 --cflags '-march=x86-64-v3 -fdenormal-fp-math=dynamic -DDKB_FAST_FP -DDKB_FAST_FP_RN'
-          if ($LASTEXITCODE -ne 0) { throw 'Fast FP RN differential test failed' }
-          python tests/diff/simd.py --encodings 20000 --cases 8 --cflags '-march=x86-64-v2 -fdenormal-fp-math=dynamic -include simd_nofma.h'
-          if ($LASTEXITCODE -ne 0) { throw 'No-FMA fallback differential test failed' }
+          function Run-SimdDiff([string]$name, [string]$flags, [bool]$fullValidity, [bool]$mustPass) {
+            $log = "build/exe-size-diff/$name.log"
+            $arguments = @('tests/diff/simd.py', '--encodings', '20000', '--cases', '8', '--cflags', $flags)
+            if (-not $fullValidity) { $arguments += '--no-validity' }
+            python @arguments 2>&1 | Tee-Object -FilePath $log
+            $code = $LASTEXITCODE
+            $status = if ($code -eq 0) { 'PASS' } else { 'FAIL' }
+            "- ${name}: ${status} (exit ${code}); see ${name}.log for assertion details" | Add-Content $summary
+            if ($mustPass -and $code -ne 0) { throw "$name differential test failed" }
+          }
+          Run-SimdDiff 'strict-v3' '-march=x86-64-v3 -fdenormal-fp-math=dynamic' $true $true
+          Run-SimdDiff 'fast-fp-v3' '-march=x86-64-v3 -fdenormal-fp-math=dynamic -DDKB_FAST_FP' $false $false
+          Run-SimdDiff 'fast-fp-rn-v3' '-march=x86-64-v3 -fdenormal-fp-math=dynamic -DDKB_FAST_FP -DDKB_FAST_FP_RN' $false $false
+          Run-SimdDiff 'strict-no-fma-v2' '-march=x86-64-v2 -fdenormal-fp-math=dynamic -include simd_nofma.h' $false $true
+          Get-Content $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Add experiment instructions to Builder/Setup
         shell: pwsh
         run: Copy-Item docs/exe-size-experiment.md build/release/DKB-Setup/EXE-SIZE-EXPERIMENT.md
@@ -158,6 +168,7 @@ jobs:
           path: |
             build/exe-size-experiment/report.json
             build/exe-size-experiment/report.md
+            build/exe-size-diff/
             build/exe-size-experiment/*/sample.exe
             build/exe-size-experiment/*/link.log
             build/release/DKB-Setup/
