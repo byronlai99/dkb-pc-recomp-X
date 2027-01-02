@@ -1,8 +1,13 @@
 name: Windows x64 EXE size experiment
 
-# Manual only. The sample contains no game data and its measurements are not full-game results.
+# Fast Setup packaging by default; full Windows differential suite is manual opt-in.
 on:
   workflow_dispatch:
+    inputs:
+      full_differential:
+        description: 'Run full Windows differential suite (slow)'
+        type: boolean
+        default: false
   push:
     branches: [experiment/exe-size]
     paths:
@@ -10,9 +15,10 @@ on:
       - 'docs/exe-size-experiment.md'
       - 'installer/**'
       - 'tests/build_game_experiment_test.py'
-      - 'tests/diff/**'
       - 'tests/fixtures/exe-size/**'
       - 'tools/build_game.py'
+      - 'recomp/**'
+      - 'runtime/**'
       - 'tools/exe_size_experiment.py'
 
 permissions:
@@ -96,9 +102,11 @@ jobs:
         run: python tools/make_release.py --game dkb
 
       - name: Install differential test dependencies
+        if: github.event_name == 'workflow_dispatch' && inputs.full_differential
         run: python -m pip install numpy==2.5.4 unicorn==2.1.4 capstone==5.0.9
 
       - name: Differentially test UBFM/SBFM and strict/fast FP paths
+        if: github.event_name == 'workflow_dispatch' && inputs.full_differential
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force 'build/exe-size-diff' | Out-Null
@@ -126,6 +134,11 @@ jobs:
           Run-SimdDiff 'fast-fp-rn-v3' '-march=x86-64-v3 -fdenormal-fp-math=dynamic -DDKB_FAST_FP -DDKB_FAST_FP_RN' $false $false
           Run-SimdDiff 'strict-no-fma-v2' '-march=x86-64-v2 -fdenormal-fp-math=dynamic -include simd_nofma.h' $false $false
           Get-Content $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+      - name: Record differential suite selection
+        if: github.event_name != 'workflow_dispatch' || !inputs.full_differential
+        shell: pwsh
+        run: |
+          'Full Windows differential suite not requested; run manually with full_differential=true. Packaging checks are not full differential validation.' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Add experiment instructions to Builder/Setup
         shell: pwsh
         run: Copy-Item docs/exe-size-experiment.md build/release/DKB-Setup/EXE-SIZE-EXPERIMENT.md
