@@ -42,7 +42,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='dkb-bitfield-diff-') as td:
         work = Path(td)
         exe = build_harness(work, bodies, 4, '-march=x86-64-v2')
-        got, err = run_harness(exe, work, bytes(BUF_SIZE), cases, [])
+        image = work / 'code.bin'
+        image.write_bytes(bytes(4))
+        got, err = run_harness(exe, work, bytes(BUF_SIZE), cases, [(CODE, image)])
         if err:
             raise SystemExit(err)
         emu = Emu([(CODE, bytes(4))])
