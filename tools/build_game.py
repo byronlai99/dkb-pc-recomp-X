@@ -126,7 +126,7 @@ if WIN:
     LINK_FLAGS = ['-fuse-ld=lld', '-Wl,--stack,16777216', '-Xlinker', '"--Map=$builddir/dkb.map"']   # the map feeds tools/prof_report.py
     LINK_LIBS = ['-lpsapi', '-lbcrypt', '-lruntimeobject', '-lole32', '-lvulkan-1', '-luser32', '-lgdi32', '-ldwmapi', '-limm32', '-lwinmm', '-lSDL3', '-lopus', '-l:libvpx.a', '-l:libzstd.a', '-l:libstdc++.a', '-l:libwinpthread.a']   # Vulkan back end; libvpx static (movies); libzstd static (resolution.c)
     if X86:
-        GEN_FLAGS[GEN_FLAGS.index('-O1')] = '-O2'
+        GEN_FLAGS[GEN_FLAGS.index('-O1')] = '-Os'
         GEN_FLAGS.extend(['-ffunction-sections', '-fdata-sections'])
         RT_FLAGS.extend(['-ffunction-sections', '-fdata-sections'])
         LINK_FLAGS.extend(['-Wl,--strip-debug', '-Wl,--gc-sections', '-Wl,--icf=safe'])
@@ -545,6 +545,8 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
             if not prebuilt:
                 lines.append(f'build {ninja_path(o)}: cc_gen {ninja_path(f)}')
                 lines.append('  pool = gen')
+                if WIN and X86 and mod == 'main':
+                    lines.append('  genflags = $genflags -Oz')
             objs[mod].append(o)
     rt = []
     sources = runtime_sources(skip)
